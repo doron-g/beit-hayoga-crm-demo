@@ -54,7 +54,7 @@ function setupDatabaseNow() {
 function doGet(e) {
   ensureDatabaseInitialized_();
 
-  // If requested by GitHub Actions daily 08:00 AM cron OR GitHub Pages web client (?feed=daily_digest)
+  // If requested by GitHub Actions daily morning cron OR GitHub Pages web client (?feed=daily_digest)
   if (e && e.parameter && e.parameter.feed === "daily_digest") {
     runTimeBasedAutomationsEngine_();
     const tasks = readSheetObjects_(SHEET_NAMES.TASKS);
@@ -62,10 +62,19 @@ function doGet(e) {
     const stages = readSheetObjects_(SHEET_NAMES.STAGES);
     const users = readSheetObjects_(SHEET_NAMES.USERS);
     const todayKey = getOffsetDateKey_(0);
+    const props = PropertiesService.getDocumentProperties();
+
+    if (e.parameter.mark_sent === "1") {
+      props.setProperty("LAST_DAILY_EMAIL_SENT_DATE", todayKey);
+      return ContentService.createTextOutput(JSON.stringify({ ok: true, markedSentFor: todayKey })).setMimeType(ContentService.MimeType.JSON);
+    }
+
+    const lastSentDate = props.getProperty("LAST_DAILY_EMAIL_SENT_DATE") || "";
 
     const payload = {
       ok: true,
       todayKey: todayKey,
+      lastSentDate: lastSentDate,
       tasks: tasks,
       leads: leads,
       stages: stages,

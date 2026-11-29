@@ -199,10 +199,22 @@ def build_email_html(data: dict, crm_url: str) -> tuple[str, str, list[str]]:
     return subject, html, recipients
 
 
+def mark_sent_today(webapp_url: str) -> None:
+    try:
+        sep = "&" if "?" in webapp_url else "?"
+        url = f"{webapp_url.strip()}{sep}feed=daily_digest&mark_sent=1"
+        req = urllib.request.Request(url, headers={"User-Agent": "BeitHaYoga-CRM-DailyMailer/1.0"})
+        with urllib.request.urlopen(req, timeout=15) as _:
+            pass
+    except Exception as exc:
+        print(f"Warning: could not mark daily email as sent: {exc}")
+
+
 def main():
     webapp_url = os.environ.get("GAS_WEBAPP_URL", "").strip()
     gmail_user = os.environ.get("GMAIL_USER", "dgescheidt3@gmail.com").strip()
     gmail_app_password = os.environ.get("GMAIL_APP_PASSWORD", "").strip()
+    event_name = os.environ.get("GITHUB_EVENT_NAME", "").strip()
 
     if not webapp_url:
         raise RuntimeError("Missing GAS_WEBAPP_URL secret in GitHub repository settings.")
@@ -210,6 +222,14 @@ def main():
         raise RuntimeError("Missing GMAIL_APP_PASSWORD secret in GitHub repository settings.")
 
     data = fetch_crm_data(webapp_url)
+    today_key = data.get("todayKey") or ""
+    last_sent_date = data.get("lastSentDate") or ""
+
+    # If triggered by automated cron schedule and today's email was already sent by an earlier morning slot, skip duplicate
+    if event_name == "schedule" and today_key and last_sent_date == today_key:
+        print(f"Daily digest for {today_key} was already sent today. Skipping duplicate cron slot.")
+        return
+
     subject, html_body, recipients = build_email_html(data, webapp_url)
 
     msg = MIMEMultipart("alternative")
@@ -222,6 +242,7 @@ def main():
         server.login(gmail_user, gmail_app_password.replace(" ", ""))
         server.sendmail(gmail_user, recipients, msg.as_string())
 
+    mark_sent_today(webapp_url)
     print(f"Successfully sent daily digest to: {', '.join(recipients)}")
 
 

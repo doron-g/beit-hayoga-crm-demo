@@ -2,8 +2,11 @@ name: Daily 08:00 AM Tasks Email (Beit HaYoga CRM)
 
 on:
   schedule:
-    # Runs every day at 06:00 UTC (08:00 AM Israel Standard Time)
-    - cron: "0 6 * * *"
+    # Non-round minutes to bypass GitHub Actions top-of-the-hour queue congestion:
+    # 05:47 UTC = 07:47 AM Israel Time (Primary morning slot)
+    - cron: "47 5 * * *"
+    # 06:13 UTC = 08:13 AM Israel Time (Backup slot - skipped automatically if 07:47 already sent)
+    - cron: "13 6 * * *"
   workflow_dispatch: # Allows manual one-click test from the Actions tab in GitHub
 
 jobs:
