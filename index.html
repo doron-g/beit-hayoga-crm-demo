@@ -730,6 +730,24 @@
     </div>
   </div>
 
+  <!-- MODAL 8: Custom Branded Confirmation Dialog (Replaces native browser confirm) -->
+  <div id="customConfirmModal" class="modal-backdrop" style="z-index: 120;" onclick="if(event.target===this) closeCustomConfirmModal()">
+    <div class="modal-panel" style="max-width: 440px;">
+      <div class="modal-head">
+        <h2 id="customConfirmTitle" style="display: flex; align-items: center; gap: 8px; font-size: 17px;">🗑️ אישור פעולה</h2>
+        <button class="btn secondary sm" type="button" onclick="closeCustomConfirmModal()">✕</button>
+      </div>
+      <div class="modal-body" style="padding: 18px 22px;">
+        <p id="customConfirmMessage" style="margin: 0; font-size: 14.5px; color: var(--text); line-height: 1.55;"></p>
+        <div id="customConfirmSubnote" style="font-size: 12.5px; color: var(--muted); background: var(--panel-2); border: 1px solid var(--border); padding: 9px 12px; border-radius: 9px; display: none;"></div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn secondary" type="button" onclick="closeCustomConfirmModal()">ביטול</button>
+        <button id="customConfirmActionBtn" class="btn danger" type="button">אישור</button>
+      </div>
+    </div>
+  </div>
+
   <!-- DRAWER: Lead Detail & Timeline -->
   <div id="leadDrawerBackdrop" class="drawer-backdrop" onclick="if(event.target===this) closeLeadDrawer()">
     <aside class="drawer" aria-label="פרטי ליד">

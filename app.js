@@ -1387,20 +1387,33 @@ function removeStage(stageId) {
   }
   const stage = getStageById(stageId);
   const count = state.leads.filter((l) => l.stageId === stageId).length;
-  if (count > 0) {
-    const fallbackStage = state.stages.find((s) => s.id !== stageId);
-    state.leads.forEach((l) => {
-      if (l.stageId === stageId) l.stageId = fallbackStage.id;
-    });
-    showToast(`ℹ️ ${count} לידים הועברו לעמודה "${fallbackStage.name}" והסטטוס "${stage?.name}" הוסר`);
-  } else {
-    showToast(`🗑️ הסטטוס "${stage?.name}" הוסר`);
-  }
-  state.stages = state.stages.filter((s) => s.id !== stageId);
-  state.rules = state.rules.filter((r) => r.fromStageId !== stageId && r.toStageId !== stageId);
-  saveState();
-  renderStatusesManagerList();
-  renderAll();
+  const fallbackStage = state.stages.find((s) => s.id !== stageId);
+
+  openCustomConfirmDialog({
+    title: "🗑️ הסרת סטטוס מהלוח",
+    message: `האם להסיר את עמודת הסטטוס "${stage ? stage.name : ""}"?`,
+    subnote:
+      count > 0
+        ? `ℹ️ שים לב: ${count} לידים שנמצאים כרגע בעמודה זו יועברו אוטומטית לעמודה "${fallbackStage ? fallbackStage.name : ""}".`
+        : "אין כרגע לידים בעמודה זו.",
+    confirmText: "🗑️ הסר סטטוס",
+    danger: true,
+    onConfirm: () => {
+      if (count > 0 && fallbackStage) {
+        state.leads.forEach((l) => {
+          if (l.stageId === stageId) l.stageId = fallbackStage.id;
+        });
+        showToast(`ℹ️ ${count} לידים הועברו לעמודה "${fallbackStage.name}" והסטטוס "${stage?.name}" הוסר`);
+      } else {
+        showToast(`🗑️ הסטטוס "${stage?.name}" הוסר`);
+      }
+      state.stages = state.stages.filter((s) => s.id !== stageId);
+      state.rules = state.rules.filter((r) => r.fromStageId !== stageId && r.toStageId !== stageId);
+      saveState();
+      renderStatusesManagerList();
+      renderAll();
+    },
+  });
 }
 
 // ============================================================================
@@ -1509,11 +1522,23 @@ function toggleRuleEnabled(ruleId, enabled) {
 }
 
 function deleteRule(ruleId) {
-  state.rules = state.rules.filter((r) => r.id !== ruleId);
-  saveState();
-  renderRulesManagerList();
-  renderAll();
-  showToast("🗑️ חוק האוטומציה הוסר");
+  const rule = state.rules.find((r) => r.id === ruleId);
+  const fromName = rule ? getStageById(rule.fromStageId)?.name || "" : "";
+  const toName = rule ? getStageById(rule.toStageId)?.name || "" : "";
+
+  openCustomConfirmDialog({
+    title: "🗑️ הסרת חוק אוטומציה",
+    message: `האם להסיר את חוק המעבר האוטומטי מ-"${fromName}" אל "${toName}"?`,
+    confirmText: "🗑️ הסר חוק",
+    danger: true,
+    onConfirm: () => {
+      state.rules = state.rules.filter((r) => r.id !== ruleId);
+      saveState();
+      renderRulesManagerList();
+      renderAll();
+      showToast("🗑️ חוק האוטומציה הוסר");
+    },
+  });
 }
 
 // ============================================================================
@@ -1614,31 +1639,39 @@ function handleDrawerSaveLeadDetails(event, leadId) {
 function deleteLead(leadId) {
   const lead = getLeadById(leadId);
   if (!lead) return;
-  if (!confirm(`האם להעביר את הליד "${lead.name}" (והמשימות המשויכות אליו) לסל המיחזור?`)) return;
-
   const relatedTasks = (state.tasks || []).filter((t) => t.leadId === leadId);
-  const stage = getStageById(lead.stageId);
-  const archiveId = "ARC_L_" + Date.now();
-  const currentUser = document.getElementById("currentUserBadge")?.textContent || "בית היוגה";
 
-  state.deletedArchive = state.deletedArchive || [];
-  state.deletedArchive.unshift({
-    archiveId,
-    itemType: "lead",
-    title: `${lead.name} (${lead.phone || ""})`,
-    subtitle: `שלב: ${stage ? stage.name : "—"} · ${lead.platform || "אתר"} · ${relatedTasks.length} משימות ו-${(lead.notes || []).length} הערות`,
-    deletedAt: new Date().toLocaleString("he-IL"),
-    deletedBy: currentUser,
-    itemJson: JSON.stringify(lead),
-    relatedTasksJson: JSON.stringify(relatedTasks),
+  openCustomConfirmDialog({
+    title: "🗑️ העברת ליד לסל המיחזור",
+    message: `האם להעביר את הליד "${lead.name}" לסל המיחזור?`,
+    subnote: `♻️ הליד (${relatedTasks.length} משימות ו-${(lead.notes || []).length} הערות) יישמר בסל המיחזור ותוכל לשחזר אותו בכל עת בלחיצה אחת.`,
+    confirmText: "🗑️ העבר לסל המיחזור",
+    danger: true,
+    onConfirm: () => {
+      const stage = getStageById(lead.stageId);
+      const archiveId = "ARC_L_" + Date.now();
+      const currentUser = document.getElementById("currentUserBadge")?.textContent || "בית היוגה";
+
+      state.deletedArchive = state.deletedArchive || [];
+      state.deletedArchive.unshift({
+        archiveId,
+        itemType: "lead",
+        title: `${lead.name} (${lead.phone || ""})`,
+        subtitle: `שלב: ${stage ? stage.name : "—"} · ${lead.platform || "אתר"} · ${relatedTasks.length} משימות ו-${(lead.notes || []).length} הערות`,
+        deletedAt: new Date().toLocaleString("he-IL"),
+        deletedBy: currentUser,
+        itemJson: JSON.stringify(lead),
+        relatedTasksJson: JSON.stringify(relatedTasks),
+      });
+
+      state.leads = (state.leads || []).filter((l) => l.id !== leadId);
+      state.tasks = (state.tasks || []).filter((t) => t.leadId !== leadId);
+      saveState();
+      closeLeadDrawer();
+      renderAll();
+      showUndoToast(`🗑️ הליד "${lead.name}" הועבר לסל המיחזור`, archiveId);
+    },
   });
-
-  state.leads = (state.leads || []).filter((l) => l.id !== leadId);
-  state.tasks = (state.tasks || []).filter((t) => t.leadId !== leadId);
-  saveState();
-  closeLeadDrawer();
-  renderAll();
-  showUndoToast(`🗑️ הליד "${lead.name}" הועבר לסל המיחזור`, archiveId);
 }
 
 function handleDrawerCreateActivity(event, leadId) {
@@ -2150,10 +2183,20 @@ function toggleUserDailyEmail(index, checked) {
 
 function removeAllowedUser(index) {
   if (!state.allowedUsers || !state.allowedUsers[index]) return;
-  const removed = state.allowedUsers.splice(index, 1)[0];
-  saveState();
-  renderAllowedUsersList();
-  showToast(`🗑️ ההרשאה של ${removed.email} הוסרה`);
+  const targetUser = state.allowedUsers[index];
+
+  openCustomConfirmDialog({
+    title: "🔐 הסרת משתמש מרשימת המורשים",
+    message: `האם להסיר את הרשאת הכניסה של "${targetUser.email}"?`,
+    confirmText: "🗑️ הסר הרשאה",
+    danger: true,
+    onConfirm: () => {
+      const removed = state.allowedUsers.splice(index, 1)[0];
+      saveState();
+      renderAllowedUsersList();
+      showToast(`🗑️ ההרשאה של ${removed.email} הוסרה`);
+    },
+  });
 }
 
 function sendDailyEmailTestNow() {
@@ -3041,12 +3084,80 @@ function permanentlyDeleteFromRecycleBin(archiveId) {
   const entry = archive.find((a) => a.archiveId === archiveId);
   if (!entry) return;
 
-  if (!confirm(`אימות 1 מתוך 2: האם למחוק לצמיתות את "${entry.title}" מסל המיחזור? פעולה זו אינה ניתנת לשחזור.`)) return;
-  if (!confirm(`אימות 2 מתוך 2 (סופי): אנא אשר מחיקה לצמיתות של "${entry.title}".`)) return;
+  openCustomConfirmDialog({
+    title: "⚠️ מחיקה לצמיתות (אימות 1 מתוך 2)",
+    message: `האם למחוק לצמיתות את "${entry.title}" מסל המיחזור?`,
+    subnote: "שימו לב: מחיקה מסל המיחזור היא סופית ואינה ניתנת לשחזור.",
+    confirmText: "המשך לאימות סופי (1/2)",
+    danger: true,
+    keepOpenOnConfirm: true,
+    onConfirm: () => {
+      openCustomConfirmDialog({
+        title: "🚨 אישור סופי למחיקה לצמיתות (2 מתוך 2)",
+        message: `אישור שני ואחרון: למחוק לצמיתות את "${entry.title}"?`,
+        subnote: "פעולה זו תמחק את הרשומה גם מלשונית DeletedArchive ב-Google Sheets.",
+        confirmText: "✕ מחק לצמיתות",
+        danger: true,
+        onConfirm: () => {
+          state.deletedArchive = (state.deletedArchive || []).filter((a) => a.archiveId !== archiveId);
+          saveState();
+          renderAll();
+          renderRecycleBinList();
+          showToast(`🗑️ הפריט "${entry.title}" נמחק לצמיתות מסל המיחזור`);
+        },
+      });
+    },
+  });
+}
 
-  state.deletedArchive = archive.filter((a) => a.archiveId !== archiveId);
-  saveState();
-  renderAll();
-  renderRecycleBinList();
-  showToast(`🗑️ הפריט "${entry.title}" נמחק לצמיתות מסל המיחזור`);
+// ============================================================================
+// Custom Branded Confirmation Modal Engine (Replaces native window.confirm)
+// ============================================================================
+
+let pendingCustomConfirmCallback = null;
+let customConfirmKeepOpen = false;
+
+function openCustomConfirmDialog(opts) {
+  const modal = document.getElementById("customConfirmModal");
+  const titleEl = document.getElementById("customConfirmTitle");
+  const msgEl = document.getElementById("customConfirmMessage");
+  const subEl = document.getElementById("customConfirmSubnote");
+  const btnEl = document.getElementById("customConfirmActionBtn");
+  if (!modal || !titleEl || !msgEl || !btnEl) return;
+
+  titleEl.textContent = opts.title || "אישור פעולה";
+  msgEl.textContent = opts.message || "";
+
+  if (opts.subnote) {
+    subEl.textContent = opts.subnote;
+    subEl.style.display = "block";
+  } else {
+    subEl.style.display = "none";
+  }
+
+  btnEl.textContent = opts.confirmText || "אישור";
+  btnEl.className = opts.danger === false ? "btn" : "btn danger";
+
+  pendingCustomConfirmCallback = typeof opts.onConfirm === "function" ? opts.onConfirm : null;
+  customConfirmKeepOpen = Boolean(opts.keepOpenOnConfirm);
+
+  btnEl.onclick = function () {
+    const cb = pendingCustomConfirmCallback;
+    const keepOpen = customConfirmKeepOpen;
+    pendingCustomConfirmCallback = null;
+    customConfirmKeepOpen = false;
+    if (!keepOpen) {
+      closeCustomConfirmModal();
+    }
+    if (cb) cb();
+  };
+
+  modal.classList.add("open");
+}
+
+function closeCustomConfirmModal() {
+  const modal = document.getElementById("customConfirmModal");
+  if (modal) modal.classList.remove("open");
+  pendingCustomConfirmCallback = null;
+  customConfirmKeepOpen = false;
 }
