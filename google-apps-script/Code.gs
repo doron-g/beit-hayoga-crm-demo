@@ -673,3 +673,170 @@ function getOffsetDateKey_(daysOffset) {
   d.setDate(d.getDate() + (daysOffset || 0));
   return Utilities.formatDate(d, "Asia/Jerusalem", "yyyy-MM-dd");
 }
+
+
+function formatDateDisplay_(yyyyMmDd) {
+  if (!yyyyMmDd) return "";
+  const parts = String(yyyyMmDd).split("-");
+  if (parts.length !== 3) return String(yyyyMmDd);
+  return `${parts[2]}/${parts[1]}/${parts[0]}`;
+}
+
+function escapeHtml_(str) {
+  return String(str || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+// ============================================================================
+// 5. פונקציית שליחת מייל המשימות הפתוחות היומי (רצה ישירות מתוך השעון של גוגל!)
+// ============================================================================
+
+function sendDailyOpenTasksEmail() {
+  ensureDatabaseInitialized_();
+  runTimeBasedAutomationsEngine_();
+
+  const tasks = readSheetObjects_(SHEET_NAMES.TASKS);
+  const leads = readSheetObjects_(SHEET_NAMES.LEADS);
+  const stages = readSheetObjects_(SHEET_NAMES.STAGES);
+  const users = readSheetObjects_(SHEET_NAMES.USERS);
+
+  const todayKey = getOffsetDateKey_(0);
+  const todayDisplay = formatDateDisplay_(todayKey);
+
+  const openTodayTasks = tasks
+    .filter((t) => !t.done && String(t.dueDate).slice(0, 10) === todayKey)
+    .sort((a, b) => String(a.dueTime || "10:00").localeCompare(String(b.dueTime || "10:00")));
+
+  const overdueTasks = tasks
+    .filter((t) => !t.done && String(t.dueDate).slice(0, 10) < todayKey)
+    .sort((a, b) => `${a.dueDate}T${a.dueTime}`.localeCompare(`${b.dueDate}T${b.dueTime}`));
+
+  const recipients = users
+    .filter((u) => u.receiveDailyEmail !== false && String(u.receiveDailyEmail) !== "false" && u.email)
+    .map((u) => u.email.trim())
+    .filter(Boolean);
+
+  if (recipients.length === 0) {
+    recipients.push(PRIMARY_OWNER_EMAIL, SECONDARY_OWNER_EMAIL);
+  }
+
+  const subject = `📋 בית היוגה · המשימות הפתוחות שלך להיום (${todayDisplay}) — ${openTodayTasks.length} להיום, ${overdueTasks.length} באיחור`;
+
+  const buildTaskRowsHtml = (list, isOverdueSection) => {
+    if (list.length === 0) {
+      return `<tr><td colspan="5" style="padding: 16px; text-align: center; color: #667085; font-size: 14px;">אין משימות בקטגוריה זו 🎉</td></tr>`;
+    }
+    return list
+      .map((t) => {
+        const lead = leads.find((l) => String(l.id) === String(t.leadId));
+        const stage = lead ? stages.find((s) => String(s.id) === String(lead.stageId)) : null;
+        const typeLabel = TASK_TYPE_LABELS[t.type] || "✅ משימה";
+        const phoneClean = lead && lead.phone ? String(lead.phone).replace(/[^0-9]/g, "") : "";
+        const waPhone = phoneClean.startsWith("0") ? "972" + phoneClean.slice(1) : phoneClean;
+
+        return `
+          <tr style="border-bottom: 1px solid #e4e7ec;">
+            <td style="padding: 12px 10px; font-weight: 700; color: ${isOverdueSection ? "#d92d20" : "#16b364"}; white-space: nowrap;">
+              ${formatDateDisplay_(String(t.dueDate).slice(0, 10))} · ${escapeHtml_(t.dueTime || "10:00")}
+            </td>
+            <td style="padding: 12px 10px;">
+              <span style="background: #eaf4ff; color: #175cd3; padding: 3px 9px; border-radius: 6px; font-weight: 700; font-size: 12.5px; display: inline-block;">
+                ${typeLabel}
+              </span>
+              ${t.note ? `<div style="color: #667085; font-size: 12.5px; margin-top: 4px;">${escapeHtml_(t.note)}</div>` : ""}
+            </td>
+            <td style="padding: 12px 10px; font-weight: 700; color: #1f2937;">
+              ${lead ? escapeHtml_(lead.name) : "ליד"}
+            </td>
+            <td style="padding: 12px 10px; color: #667085; font-size: 13px;">
+              ${stage ? escapeHtml_(stage.name) : "—"}
+            </td>
+            <td style="padding: 12px 10px; white-space: nowrap; direction: ltr; text-align: right;">
+              ${
+                lead && lead.phone
+                  ? `<a href="tel:${escapeHtml_(lead.phone)}" style="color: #2e90fa; text-decoration: none; font-weight: 700; margin-left: 8px;">📞 ${escapeHtml_(lead.phone)}</a>`
+                  : ""
+              }
+              ${
+                waPhone
+                  ? `<a href="https://wa.me/${waPhone}" target="_blank" style="background: #ecfdf3; color: #027a48; border: 1px solid #a6f4c5; padding: 3px 8px; border-radius: 6px; text-decoration: none; font-size: 12px; font-weight: 700;">💬 וואטסאפ</a>`
+                  : ""
+              }
+            </td>
+          </tr>
+        `;
+      })
+      .join("");
+  };
+
+  const htmlBody = `
+    <div dir="rtl" style="font-family: 'Segoe UI', Tahoma, Arial, sans-serif; background: #f7f8fa; padding: 20px 12px; color: #1f2937; text-align: right;">
+      <div style="max-width: 720px; margin: 0 auto; background: #ffffff; border: 1px solid #e4e7ec; border-radius: 16px; overflow: hidden;">
+        <div style="background: #0f172a; color: #ffffff; padding: 18px 22px; display: flex; align-items: center; gap: 14px;">
+          <img src="https://doron-g.github.io/beit-hayoga-crm-demo/logo.png" alt="בית היוגה" style="width: 48px; height: 48px; border-radius: 10px; background: #fff; padding: 2px;" />
+          <div>
+            <div style="font-size: 12.5px; color: #fde68a; font-weight: 700; margin-bottom: 4px;">בית היוגה · מקום שמחבר</div>
+            <h2 style="margin: 0; font-size: 19px;">📋 המשימות הפתוחות שלך להיום (${todayDisplay})</h2>
+            <p style="margin: 5px 0 0; color: #cbd5e1; font-size: 13.5px;">
+              מחכות לך <strong>${openTodayTasks.length} משימות להיום</strong> ו-<strong>${overdueTasks.length} משימות באיחור</strong>.
+            </p>
+          </div>
+        </div>
+        <div style="padding: 18px 20px;">
+          <h3 style="margin: 0 0 8px; font-size: 15px; color: #027a48;">🟢 משימות ושיחות להיום (${openTodayTasks.length})</h3>
+          <table style="width: 100%; border-collapse: collapse; border: 1px solid #e4e7ec; margin-bottom: 18px; font-size: 13px;">
+            <thead>
+              <tr style="background: #f2f4f7; color: #667085; text-align: right;">
+                <th style="padding: 8px;">שעה</th>
+                <th style="padding: 8px;">פעילות והערה</th>
+                <th style="padding: 8px;">שם הליד</th>
+                <th style="padding: 8px;">שלב</th>
+                <th style="padding: 8px;">קשר מהיר</th>
+              </tr>
+            </thead>
+            <tbody>${buildTaskRowsHtml(openTodayTasks, false)}</tbody>
+          </table>
+
+          <h3 style="margin: 0 0 8px; font-size: 15px; color: #b42318;">🔴 משימות שלא בוצעו / באיחור (${overdueTasks.length})</h3>
+          <table style="width: 100%; border-collapse: collapse; border: 1px solid #e4e7ec; font-size: 13px;">
+            <thead>
+              <tr style="background: #fef3f2; color: #b42318; text-align: right;">
+                <th style="padding: 8px;">תאריך יעד</th>
+                <th style="padding: 8px;">פעילות והערה</th>
+                <th style="padding: 8px;">שם הליד</th>
+                <th style="padding: 8px;">שלב</th>
+                <th style="padding: 8px;">קשר מהיר</th>
+              </tr>
+            </thead>
+            <tbody>${buildTaskRowsHtml(overdueTasks, true)}</tbody>
+          </table>
+
+          <div style="text-align: center; margin-top: 22px;">
+            <a href="https://doron-g.github.io/beit-hayoga-crm-demo/" style="display: inline-block; background: #2e90fa; color: #ffffff; text-decoration: none; padding: 11px 24px; border-radius: 10px; font-weight: 700; font-size: 14.5px;">
+              כניסה למערכת הלידים והמשימות — בית היוגה ⬅️
+            </a>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+
+  MailApp.sendEmail({
+    to: recipients.join(","),
+    subject: subject,
+    htmlBody: htmlBody,
+    name: "בית היוגה · CRM",
+  });
+
+  PropertiesService.getDocumentProperties().setProperty("LAST_DAILY_EMAIL_SENT_DATE", todayKey);
+
+  return {
+    ok: true,
+    recipients: recipients,
+    todayCount: openTodayTasks.length,
+    overdueCount: overdueTasks.length,
+  };
+}

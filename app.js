@@ -2346,3 +2346,483 @@ sendDailyEmailTestNow = function () {
 document.addEventListener("DOMContentLoaded", () => {
   checkExistingLoginSession();
 });
+
+
+// ============================================================================
+// Excel / CSV Import Wizard with Smart Field Mapping & Excel Export
+// ============================================================================
+
+let importedExcelHeaders = [];
+let importedExcelRows = [];
+
+function openImportExcelModal() {
+  importedExcelHeaders = [];
+  importedExcelRows = [];
+
+  const fileInput = document.getElementById("excelFileInput");
+  if (fileInput) fileInput.value = "";
+
+  document.getElementById("importFileTitle").innerHTML =
+    `לחץ כאן לבחירת קובץ אקסל (<code>.xlsx</code>, <code>.xls</code>) או <code>.csv</code>`;
+  document.getElementById("importFileStats").textContent =
+    "המערכת תזהה אוטומטית את עמודות הקובץ ותאפשר לך למפות אותן לשדות הלידים של בית היוגה";
+  document.getElementById("importMappingSection").style.display = "none";
+  document.getElementById("confirmImportBtn").disabled = true;
+  document.getElementById("confirmImportBtn").textContent = "✅ ייבא לידים למערכת";
+
+  const defStageSel = document.getElementById("mapDefaultStage");
+  if (defStageSel) {
+    defStageSel.innerHTML = state.stages
+      .map((s) => `<option value="${s.id}">${escapeHtml(s.name)}</option>`)
+      .join("");
+  }
+
+  document.getElementById("importExcelModal").classList.add("open");
+}
+
+function closeImportExcelModal() {
+  document.getElementById("importExcelModal").classList.remove("open");
+}
+
+function handleExcelFileSelected(event) {
+  const file = event.target.files && event.target.files[0];
+  if (!file) return;
+
+  if (typeof XLSX === "undefined") {
+    showToast("⚠️ ספריית קריאת האקסל עדיין נטענת, נסה שוב בעוד שנייה");
+    return;
+  }
+
+  const reader = new FileReader();
+  reader.onload = function (e) {
+    try {
+      const data = new Uint8Array(e.target.result);
+      const workbook = XLSX.read(data, { type: "array", cellDates: true });
+      const firstSheetName = workbook.SheetNames[0];
+      const worksheet = workbook.Sheets[firstSheetName];
+
+      const jsonRows = XLSX.utils.sheet_to_json(worksheet, { header: 1, defval: "" });
+      const nonEmptyRows = jsonRows.filter((row) => Array.isArray(row) && row.some((c) => String(c ?? "").trim() !== ""));
+
+      if (nonEmptyRows.length < 2) {
+        showToast("⚠️ הקובץ שנבחר ריק או שאינו מכיל שורות נתונים מתחת לשורת הכותרות");
+        return;
+      }
+
+      importedExcelHeaders = nonEmptyRows[0].map((h, i) => {
+        const clean = String(h ?? "").trim();
+        return clean || `עמודה ${i + 1}`;
+      });
+
+      importedExcelRows = nonEmptyRows.slice(1).map((row) => {
+        const obj = {};
+        importedExcelHeaders.forEach((h, colIdx) => {
+          let val = row[colIdx];
+          if (val instanceof Date) {
+            val = toDateKey(val);
+          }
+          obj[h] = val !== undefined && val !== null ? String(val).trim() : "";
+        });
+        return obj;
+      });
+
+      document.getElementById("importFileTitle").textContent = `✅ הקובץ "${file.name}" נטען בהצלחה!`;
+      document.getElementById("importFileStats").textContent = `זוהו ${importedExcelRows.length} שורות לידים ו-${importedExcelHeaders.length} עמודות בגיליון "${firstSheetName}"`;
+
+      populateImportMappingDropdowns();
+      document.getElementById("importMappingSection").style.display = "flex";
+      updateImportPreview();
+    } catch (err) {
+      console.error("Excel parse error:", err);
+      showToast("⚠️ שגיאה בקריאת הקובץ: ודא שזהו קובץ Excel או CSV תקין");
+    }
+  };
+  reader.readAsArrayBuffer(file);
+}
+
+function autoGuessHeader(keywords) {
+  for (const kw of keywords) {
+    const exact = importedExcelHeaders.find((h) => h.toLowerCase() === kw.toLowerCase());
+    if (exact) return exact;
+  }
+  for (const kw of keywords) {
+    const partial = importedExcelHeaders.find((h) => h.toLowerCase().includes(kw.toLowerCase()));
+    if (partial) return partial;
+  }
+  return "";
+}
+
+function populateImportMappingDropdowns() {
+  const buildOptions = (selectedHeader, allowNoneLabel = "— ללא מיפוי —") => {
+    const noneOpt = `<option value="">${allowNoneLabel}</option>`;
+    const opts = importedExcelHeaders
+      .map(
+        (h) =>
+          `<option value="${escapeHtml(h)}" ${h === selectedHeader ? "selected" : ""}>${escapeHtml(h)}</option>`
+      )
+      .join("");
+    return noneOpt + opts;
+  };
+
+  const guessName = autoGuessHeader(["שם מלא", "שם הליד", "שם פרטי", "שם", "full name", "name", "לקוח"]);
+  const guessPhone = autoGuessHeader(["טלפון נייד", "טלפון", "נייד", "סלולרי", "מספר טלפון", "phone", "mobile", "tel"]);
+  const guessEmail = autoGuessHeader(["אימייל", "מייל", "דוא\"ל", "דואל", "email", "e-mail", "mail"]);
+  const guessStage = autoGuessHeader(["שלב בפייפליין", "שלב", "סטטוס", "עמודה", "stage", "status"]);
+  const guessPlatform = autoGuessHeader(["פלטפורמה", "מקור הגעה", "מקור", "ערוץ", "platform", "source"]);
+  const guessMeta = autoGuessHeader(["קמפיין", "מודעה", "פרטים", "campaign", "ad"]);
+  const guessMeta2 = autoGuessHeader(["סדרת מודעות", "שם טופס הלידים", "שם טופס", "טופס", "ממליץ", "ad set", "form"]);
+  const guessNotes = autoGuessHeader(["הערות", "הערה", "תיעוד", "פירוט", "notes", "note", "comment"]);
+  const guessCreated = autoGuessHeader(["תאריך יצירה", "התקבל", "תאריך כניסה", "תאריך", "created", "date"]);
+
+  document.getElementById("mapColName").innerHTML = buildOptions(guessName, "— בחר עמודת שם —");
+  document.getElementById("mapColPhone").innerHTML = buildOptions(guessPhone, "— בחר עמודת טלפון —");
+  document.getElementById("mapColEmail").innerHTML = buildOptions(guessEmail);
+  document.getElementById("mapColStage").innerHTML = buildOptions(guessStage, "— השתמש בשלב ברירת המחדל —");
+  document.getElementById("mapColPlatform").innerHTML = buildOptions(guessPlatform, "— השתמש בפלטפורמת ברירת המחדל —");
+  document.getElementById("mapColMeta").innerHTML = buildOptions(guessMeta);
+  document.getElementById("mapColMeta2").innerHTML = buildOptions(guessMeta2);
+  document.getElementById("mapColNotes").innerHTML = buildOptions(guessNotes);
+  document.getElementById("mapColCreatedAt").innerHTML = buildOptions(guessCreated, "— תאריך היום —");
+}
+
+function cleanImportedPhone(rawPhone) {
+  let s = String(rawPhone || "").trim();
+  if (!s) return "";
+  // Keep digits and leading +
+  let digits = s.replace(/[^0-9+]/g, "");
+  // If Israeli mobile number lost its leading 0 in Excel (e.g. "546735285" or "501234567")
+  if (/^5\d{8}$/.test(digits)) {
+    digits = "0" + digits;
+  } else if (/^9725\d{8}$/.test(digits)) {
+    digits = "+" + digits;
+  }
+  return digits || s;
+}
+
+function normalizePhoneForComparison(phone) {
+  const digits = String(phone || "").replace(/[^0-9]/g, "");
+  if (digits.startsWith("972") && digits.length >= 11) {
+    return "0" + digits.slice(3);
+  }
+  if (/^5\d{8}$/.test(digits)) {
+    return "0" + digits;
+  }
+  return digits;
+}
+
+function normalizePlatformLabel(rawVal, defaultPlatform) {
+  const s = String(rawVal || "").trim().toLowerCase();
+  if (!s) return defaultPlatform;
+  if (s.includes("אינסטגרם") || s.includes("instagram") || s === "ig") return "אינסטגרם";
+  if (s.includes("פייסבוק") || s.includes("facebook") || s === "fb") return "פייסבוק";
+  if (s.includes("חבר") || s.includes("המלצ") || s.includes("referral")) return "חבר מביא חבר";
+  if (s.includes("עבר") || s.includes("past")) return "לקוח עבר";
+  if (s.includes("אתר") || s.includes("web") || s.includes("טופס") || s.includes("ידני")) return "אתר";
+  return String(rawVal).trim();
+}
+
+function buildMappedLeadsPreviewData() {
+  const colName = document.getElementById("mapColName").value;
+  const colPhone = document.getElementById("mapColPhone").value;
+  const colEmail = document.getElementById("mapColEmail").value;
+  const colStage = document.getElementById("mapColStage").value;
+  const defStageId = document.getElementById("mapDefaultStage").value || (state.stages[0] && state.stages[0].id);
+  const colPlatform = document.getElementById("mapColPlatform").value;
+  const defPlatform = document.getElementById("mapDefaultPlatform").value || "אתר";
+  const colMeta = document.getElementById("mapColMeta").value;
+  const colMeta2 = document.getElementById("mapColMeta2").value;
+  const colNotes = document.getElementById("mapColNotes").value;
+  const colCreated = document.getElementById("mapColCreatedAt").value;
+  const dupMode = document.getElementById("mapDuplicateMode").value;
+  const autoCreateStages = document.getElementById("mapAutoCreateStages").checked;
+
+  if (!colName || !colPhone) {
+    return { valid: false, reason: "יש לבחור עמודת 'שם מלא' ועמודת 'טלפון'", items: [], skippedDups: 0, updatedDups: 0, newStagesToCreate: [] };
+  }
+
+  const existingPhonesMap = new Map();
+  (state.leads || []).forEach((l) => {
+    const norm = normalizePhoneForComparison(l.phone);
+    if (norm) existingPhonesMap.set(norm, l);
+  });
+
+  const seenInFile = new Set();
+  const items = [];
+  const newStagesSet = new Set();
+  let skippedDups = 0;
+  let updatedDups = 0;
+
+  importedExcelRows.forEach((row, idx) => {
+    const name = String(row[colName] || "").trim();
+    const phone = cleanImportedPhone(row[colPhone]);
+    if (!name && !phone) return;
+    if (!name || !phone) return;
+
+    const normPhone = normalizePhoneForComparison(phone);
+    const existingLead = normPhone ? existingPhonesMap.get(normPhone) : null;
+    const isDupInFile = normPhone && seenInFile.has(normPhone);
+
+    if ((existingLead || isDupInFile) && dupMode === "skip") {
+      skippedDups++;
+      return;
+    }
+
+    if (normPhone) seenInFile.add(normPhone);
+    if (existingLead && dupMode === "update") {
+      updatedDups++;
+    }
+
+    const email = colEmail ? String(row[colEmail] || "").trim() : "";
+    const rawStageName = colStage ? String(row[colStage] || "").trim() : "";
+    let matchedStage = rawStageName
+      ? state.stages.find((s) => s.name.trim().toLowerCase() === rawStageName.toLowerCase())
+      : null;
+
+    let stageDisplayName = "";
+    let targetStageId = defStageId;
+
+    if (matchedStage) {
+      targetStageId = matchedStage.id;
+      stageDisplayName = matchedStage.name;
+    } else if (rawStageName && autoCreateStages) {
+      newStagesSet.add(rawStageName);
+      targetStageId = "NEW_STAGE::" + rawStageName;
+      stageDisplayName = `➕ ${rawStageName} (עמודה חדשה)`;
+    } else {
+      const defStageObj = getStageById(defStageId) || state.stages[0];
+      targetStageId = defStageObj.id;
+      stageDisplayName = defStageObj.name;
+    }
+
+    const platform = normalizePlatformLabel(colPlatform ? row[colPlatform] : "", defPlatform);
+
+    const metaParts = [];
+    if (colMeta && row[colMeta]) metaParts.push(String(row[colMeta]).trim());
+    if (colMeta2 && row[colMeta2] && colMeta2 !== colMeta) metaParts.push(String(row[colMeta2]).trim());
+    const meta = metaParts.join(" · ") || "יובא מקובץ אקסל";
+
+    const noteText = colNotes ? String(row[colNotes] || "").trim() : "";
+    const rawDate = colCreated ? String(row[colCreated] || "").trim() : "";
+
+    items.push({
+      rowIndex: idx + 2,
+      name,
+      phone,
+      normPhone,
+      email,
+      targetStageId,
+      stageDisplayName,
+      rawStageName,
+      platform,
+      meta,
+      noteText,
+      rawDate,
+      existingLeadId: existingLead ? existingLead.id : null,
+    });
+  });
+
+  return {
+    valid: true,
+    items,
+    skippedDups,
+    updatedDups,
+    newStagesToCreate: Array.from(newStagesSet),
+  };
+}
+
+function updateImportPreview() {
+  const previewContainer = document.getElementById("importPreviewContainer");
+  const summaryBadge = document.getElementById("importSummaryBadge");
+  const confirmBtn = document.getElementById("confirmImportBtn");
+
+  const res = buildMappedLeadsPreviewData();
+
+  if (!res.valid) {
+    summaryBadge.textContent = res.reason;
+    previewContainer.innerHTML = `<div style="padding: 16px; text-align: center; color: var(--red-ink); font-weight: 600;">${escapeHtml(res.reason)}</div>`;
+    confirmBtn.disabled = true;
+    return;
+  }
+
+  const totalReady = res.items.length;
+  const dupNote =
+    res.skippedDups > 0
+      ? ` (${res.skippedDups} כפילויות ידולגו)`
+      : res.updatedDups > 0
+      ? ` (${res.updatedDups} קיימים יעודכנו)`
+      : "";
+
+  summaryBadge.textContent = `${totalReady} לידים מוכנים לייבוא${dupNote}`;
+  confirmBtn.disabled = totalReady === 0;
+  confirmBtn.textContent = `✅ ייבא ${totalReady} לידים למערכת`;
+
+  if (totalReady === 0) {
+    previewContainer.innerHTML = `<div style="padding: 16px; text-align: center; color: var(--muted);">לא נמצאו שורות חדשות לייבוא${dupNote}.</div>`;
+    return;
+  }
+
+  const sample = res.items.slice(0, 3);
+  const rowsHtml = sample
+    .map(
+      (item) => `
+      <tr>
+        <td><strong>${escapeHtml(item.name)}</strong></td>
+        <td dir="ltr" style="color: var(--accent); font-weight: 700;">${escapeHtml(item.phone)}</td>
+        <td dir="ltr">${escapeHtml(item.email || "—")}</td>
+        <td><span class="pf-badge pf-past">${escapeHtml(item.stageDisplayName)}</span></td>
+        <td><span class="pf-badge ${getPlatformBadgeClass(item.platform)}">${escapeHtml(item.platform)}</span></td>
+        <td style="font-size: 12px; color: var(--muted);">${escapeHtml(item.meta)}</td>
+      </tr>
+    `
+    )
+    .join("");
+
+  previewContainer.innerHTML = `
+    <table class="data-table" style="font-size: 12.5px;">
+      <thead>
+        <tr>
+          <th>שם מלא</th>
+          <th>טלפון</th>
+          <th>אימייל</th>
+          <th>יעד בלוח</th>
+          <th>פלטפורמה</th>
+          <th>קמפיין / פרטים</th>
+        </tr>
+      </thead>
+      <tbody>${rowsHtml}</tbody>
+    </table>
+  `;
+}
+
+function executeExcelImport() {
+  const res = buildMappedLeadsPreviewData();
+  if (!res.valid || res.items.length === 0) return;
+
+  const palette = ["#10b981", "#06b6d4", "#8b5cf6", "#f59e0b", "#ec4899", "#3b82f6"];
+  const createdStageMap = new Map();
+
+  // 1. Create any new stages requested from the Excel file
+  res.newStagesToCreate.forEach((stageName, i) => {
+    const newStageId = "st_imp_" + Date.now() + "_" + i;
+    state.stages.push({
+      id: newStageId,
+      name: stageName,
+      color: palette[i % palette.length],
+      showInBoard: true,
+      isTerminal: false,
+      isSystem: false,
+    });
+    createdStageMap.set(stageName, newStageId);
+  });
+
+  const now = Date.now();
+  let addedCount = 0;
+  let updatedCount = 0;
+
+  res.items.forEach((item, idx) => {
+    let finalStageId = item.targetStageId;
+    if (String(finalStageId).startsWith("NEW_STAGE::")) {
+      const sName = String(finalStageId).replace("NEW_STAGE::", "");
+      finalStageId = createdStageMap.get(sName) || state.stages[0].id;
+    }
+
+    let createdTimestamp = now - idx * 1000;
+    if (item.rawDate) {
+      const parsed = new Date(item.rawDate);
+      if (!isNaN(parsed.getTime())) {
+        createdTimestamp = parsed.getTime();
+      }
+    }
+
+    if (item.existingLeadId && document.getElementById("mapDuplicateMode").value === "update") {
+      const existing = getLeadById(item.existingLeadId);
+      if (existing) {
+        existing.name = item.name || existing.name;
+        existing.phone = item.phone || existing.phone;
+        if (item.email) existing.email = item.email;
+        existing.stageId = finalStageId;
+        existing.platform = item.platform || existing.platform;
+        if (item.meta) existing.meta = item.meta;
+        if (item.noteText) {
+          existing.notes = existing.notes || [];
+          existing.notes.unshift({
+            text: `⬆️ הערה מייבוא אקסל: ${item.noteText}`,
+            date: "ייבוא אקסל",
+            author: "בית היוגה",
+          });
+        }
+        updatedCount++;
+        return;
+      }
+    }
+
+    const notesArr = [];
+    if (item.noteText) {
+      notesArr.push({
+        text: item.noteText,
+        date: "ייבוא מאקסל",
+        author: "בית היוגה",
+      });
+    } else {
+      notesArr.push({
+        text: "ליד יובא מקובץ אקסל",
+        date: "ייבוא מאקסל",
+        author: "מערכת",
+      });
+    }
+
+    state.leads.unshift({
+      id: "L_IMP_" + now + "_" + idx,
+      name: item.name,
+      phone: item.phone,
+      email: item.email,
+      stageId: finalStageId,
+      platform: item.platform,
+      meta: item.meta,
+      formName: "ייבוא אקסל",
+      leadType: "ייבוא",
+      createdAt: createdTimestamp,
+      stageEnteredAt: now,
+      notes: notesArr,
+    });
+    addedCount++;
+  });
+
+  saveState();
+  closeImportExcelModal();
+  renderAll();
+
+  const msgParts = [];
+  if (addedCount > 0) msgParts.push(`${addedCount} לידים חדשים יובאו`);
+  if (updatedCount > 0) msgParts.push(`${updatedCount} לידים קיימים עודכנו`);
+  if (res.skippedDups > 0) msgParts.push(`${res.skippedDups} כפילויות דולגו`);
+  showToast(`✅ הייבוא הושלם ונשמר ב-Google Sheets: ${msgParts.join(" · ")}!`);
+}
+
+function exportLeadsToExcel() {
+  if (typeof XLSX === "undefined") {
+    showToast("⚠️ ספריית האקסל עדיין נטענת, נסה שוב בעוד שנייה");
+    return;
+  }
+
+  const rows = (state.leads || []).map((lead) => {
+    const stage = getStageById(lead.stageId);
+    const notesSummary = (lead.notes || []).map((n) => n.text).join(" | ");
+    return {
+      "שם מלא": lead.name || "",
+      "טלפון": lead.phone || "",
+      "אימייל": lead.email || "",
+      "שלב בפייפליין": stage ? stage.name : "",
+      "פלטפורמה": lead.platform || "",
+      "קמפיין / פרטים": lead.meta || "",
+      "הערות": notesSummary,
+    };
+  });
+
+  const ws = XLSX.utils.json_to_sheet(rows);
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, "לידים - בית היוגה");
+  const fileName = `beit-hayoga-leads-${getOffsetDateKey(0)}.xlsx`;
+  XLSX.writeFile(wb, fileName);
+  showToast(`⬇️ הקובץ "${fileName}" הורד למחשב שלך (${rows.length} לידים)`);
+}

@@ -12,6 +12,7 @@
   <link rel="icon" type="image/png" href="apple-touch-icon.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="https://doron-g.github.io/beit-hayoga-crm-demo/apple-touch-icon.png" />
   <link rel="stylesheet" href="styles.css" />
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 </head>
 <body>
   <!-- LOGIN GATE OVERLAY (Authorized Gmail Accounts Only) -->
@@ -81,6 +82,7 @@
         </button>
         <button class="nav-item" type="button" onclick="openStatusesModal()">➕ ניהול סטטוסים ועמודות</button>
         <button class="nav-item" type="button" onclick="openAutomationsModal()">⚡ אוטומציות מעבר עמודות</button>
+        <button class="nav-item" type="button" onclick="openImportExcelModal()">⬆️ ייבוא לידים מאקסל</button>
         <button class="nav-item" type="button" onclick="openUsersAndEmailModal()">🔐 מורשים ומייל יומי</button>
       </nav>
 
@@ -149,6 +151,14 @@
           <div class="crm-toolbar-spacer"></div>
 
           <span id="leadsCountLabel" class="toolbar-count">0 לידים בצינור</span>
+
+          <button class="btn secondary" type="button" onclick="exportLeadsToExcel()">
+            ⬇️ ייצוא לאקסל
+          </button>
+
+          <button class="btn secondary" type="button" onclick="openImportExcelModal()">
+            ⬆️ ייבוא מאקסל
+          </button>
 
           <button class="btn status-btn" type="button" onclick="openStatusesModal()">
             ➕ ניהול סטטוסים ועמודות
@@ -550,6 +560,137 @@
       </div>
       <div class="modal-foot">
         <button class="btn" type="button" onclick="closeUsersAndEmailModal()">סגור</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL 6: Import Leads from Excel / CSV with Smart Field Mapping -->
+  <div id="importExcelModal" class="modal-backdrop" onclick="if(event.target===this) closeImportExcelModal()">
+    <div class="modal-panel" style="max-width: 780px;">
+      <div class="modal-head">
+        <h2>⬆️ ייבוא לידים מאקסל / CSV עם מיפוי שדות</h2>
+        <button class="btn secondary sm" type="button" onclick="closeImportExcelModal()">✕</button>
+      </div>
+      <div class="modal-body">
+        <!-- Step 1: File Dropzone / Picker -->
+        <div class="import-dropzone" onclick="document.getElementById('excelFileInput').click()">
+          <input
+            id="excelFileInput"
+            type="file"
+            accept=".xlsx,.xls,.csv"
+            style="display: none;"
+            onchange="handleExcelFileSelected(event)"
+          />
+          <div style="font-size: 28px; margin-bottom: 4px;">📄</div>
+          <div id="importFileTitle" style="font-weight: 700; font-size: 15px; color: var(--text);">
+            לחץ כאן לבחירת קובץ אקסל (<code>.xlsx</code>, <code>.xls</code>) או <code>.csv</code>
+          </div>
+          <div id="importFileStats" style="font-size: 12.5px; color: var(--muted); margin-top: 2px;">
+            המערכת תזהה אוטומטית את עמודות הקובץ ותאפשר לך למפות אותן לשדות הלידים של בית היוגה
+          </div>
+        </div>
+
+        <!-- Step 2 & 3: Mapping & Preview (Shown once a file is loaded) -->
+        <div id="importMappingSection" style="display: none; flex-direction: column; gap: 16px;">
+          <div style="background: #eff8ff; border: 1px solid #b9e0fe; border-radius: 10px; padding: 12px 14px;">
+            <div style="font-weight: 700; color: #026aa2; margin-bottom: 4px;">🔗 שלב 1: מיפוי עמודות האקסל לשדות המערכת</div>
+            <div style="font-size: 12.5px; color: var(--muted);">
+              התאמנו אוטומטית את העמודות שזיהינו. תוכל לשנות כל שדה או לבחור ערך ברירת מחדל אם העמודה לא קיימת בקובץ:
+            </div>
+          </div>
+
+          <div class="mapping-grid">
+            <div class="form-field">
+              <label for="mapColName">👤 שם מלא (שדה חובה) *</label>
+              <select id="mapColName" class="input-control" onchange="updateImportPreview()"></select>
+            </div>
+
+            <div class="form-field">
+              <label for="mapColPhone">📞 טלפון (שדה חובה) *</label>
+              <select id="mapColPhone" class="input-control" onchange="updateImportPreview()"></select>
+            </div>
+
+            <div class="form-field">
+              <label for="mapColEmail">✉️ אימייל</label>
+              <select id="mapColEmail" class="input-control" onchange="updateImportPreview()"></select>
+            </div>
+
+            <div class="form-field">
+              <label for="mapColStage">🗂️ עמודת שלב / סטטוס באקסל</label>
+              <select id="mapColStage" class="input-control" onchange="updateImportPreview()"></select>
+            </div>
+
+            <div class="form-field">
+              <label for="mapDefaultStage">📌 שלב ברירת מחדל (אם אין באקסל)</label>
+              <select id="mapDefaultStage" class="input-control" onchange="updateImportPreview()"></select>
+            </div>
+
+            <div class="form-field">
+              <label for="mapColPlatform">🌐 עמודת פלטפורמה / מקור באקסל</label>
+              <select id="mapColPlatform" class="input-control" onchange="updateImportPreview()"></select>
+            </div>
+
+            <div class="form-field">
+              <label for="mapDefaultPlatform">🏷️ פלטפורמת ברירת מחדל</label>
+              <select id="mapDefaultPlatform" class="input-control" onchange="updateImportPreview()">
+                <option value="אינסטגרם">אינסטגרם</option>
+                <option value="פייסבוק">פייסבוק</option>
+                <option value="חבר מביא חבר">חבר מביא חבר</option>
+                <option value="לקוח עבר">לקוח עבר</option>
+                <option value="אתר" selected>אתר / ייבוא אקסל</option>
+              </select>
+            </div>
+
+            <div class="form-field">
+              <label for="mapColMeta">📣 עמודת קמפיין / פרטים</label>
+              <select id="mapColMeta" class="input-control" onchange="updateImportPreview()"></select>
+            </div>
+
+            <div class="form-field">
+              <label for="mapColMeta2">➕ עמודת פרטים נוספת (למשל סדרת מודעות / טופס)</label>
+              <select id="mapColMeta2" class="input-control" onchange="updateImportPreview()"></select>
+            </div>
+
+            <div class="form-field">
+              <label for="mapColNotes">📝 עמודת הערות (תיכנס לתיק הליד)</label>
+              <select id="mapColNotes" class="input-control" onchange="updateImportPreview()"></select>
+            </div>
+
+            <div class="form-field">
+              <label for="mapColCreatedAt">📅 עמודת תאריך יצירה</label>
+              <select id="mapColCreatedAt" class="input-control" onchange="updateImportPreview()"></select>
+            </div>
+
+            <div class="form-field">
+              <label for="mapDuplicateMode">🛡️ טיפול בכפילויות (לפי מספר טלפון)</label>
+              <select id="mapDuplicateMode" class="input-control" onchange="updateImportPreview()">
+                <option value="skip" selected>דלג על לידים עם טלפון שכבר קיים במערכת</option>
+                <option value="update">עדכן ליד קיים בנתונים החדשים מהאקסל</option>
+                <option value="allow">ייבא הכל כלידים חדשים (ללא סינון כפילויות)</option>
+              </select>
+            </div>
+          </div>
+
+          <label class="checkbox-label" style="background: var(--panel-2); padding: 9px 12px; border-radius: 9px; border: 1px solid var(--border);">
+            <input id="mapAutoCreateStages" type="checkbox" checked onchange="updateImportPreview()" />
+            <span>אם בעמודת "שלב/סטטוס" באקסל מופיע סטטוס חדש שלא קיים בלוח — צור עבורו אוטומטית עמודה חדשה בלוח!</span>
+          </label>
+
+          <!-- Preview Table -->
+          <div>
+            <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; flex-wrap: wrap; gap: 6px;">
+              <strong style="font-size: 13.5px;">👀 תצוגה מקדימה של הלידים שייובאו (3 שורות ראשונות):</strong>
+              <span id="importSummaryBadge" class="pf-badge pf-fb" style="font-size: 12px;">0 לידים מוכנים לייבוא</span>
+            </div>
+            <div id="importPreviewContainer" style="overflow-x: auto; border: 1px solid var(--border); border-radius: 10px;"></div>
+          </div>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn secondary" type="button" onclick="closeImportExcelModal()">ביטול</button>
+        <button id="confirmImportBtn" class="btn" type="button" disabled onclick="executeExcelImport()">
+          ✅ ייבא לידים למערכת
+        </button>
       </div>
     </div>
   </div>
