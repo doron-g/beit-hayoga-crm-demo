@@ -2283,6 +2283,10 @@ button, a, [role="button"], .nav-item, .view-tab, .tasks-tab, .act-check, .kanba
         <button class="nav-item" type="button" onclick="openStatusesModal()">➕ ניהול סטטוסים ועמודות</button>
         <button class="nav-item" type="button" onclick="openAutomationsModal()">⚡ אוטומציות מעבר עמודות</button>
         <button class="nav-item" type="button" onclick="openImportExcelModal()">⬆️ ייבוא לידים מאקסל</button>
+        <button class="nav-item" type="button" onclick="openRecycleBinModal()">
+          <span>🗑️ סל מיחזור</span>
+          <span id="sidebarTrashCountBadge" style="margin-inline-start: auto; background: rgba(239,68,68,0.2); color: #fca5a5; font-size: 11px; padding: 1px 7px; border-radius: 99px; font-weight: 700; display: none;">0</span>
+        </button>
         <button class="nav-item" type="button" onclick="openUsersAndEmailModal()">🔐 מורשים ומייל יומי</button>
       </nav>
 
@@ -2891,6 +2895,37 @@ button, a, [role="button"], .nav-item, .view-tab, .tasks-tab, .act-check, .kanba
         <button id="confirmImportBtn" class="btn" type="button" disabled onclick="executeExcelImport()">
           ✅ ייבא לידים למערכת
         </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL 7: Recycle Bin (Deleted Leads & Tasks Archive) -->
+  <div id="recycleBinModal" class="modal-backdrop" onclick="if(event.target===this) closeRecycleBinModal()">
+    <div class="modal-panel" style="max-width: 740px;">
+      <div class="modal-head">
+        <h2>🗑️ סל מיחזור — שחזור לידים ומשימות שנמחקו</h2>
+        <button class="btn secondary sm" type="button" onclick="closeRecycleBinModal()">✕</button>
+      </div>
+      <div class="modal-body">
+        <p style="margin: 0; color: var(--muted); font-size: 13.5px;">
+          כל ליד או משימה שנמחקים במערכת נשמרים כאן (ובלשונית <code>DeletedArchive</code> בגוגל שיטס) לגיבוי מלא. ניתן לשחזר כל פריט בלחיצה אחת בדיוק למקומו הקודם.
+        </p>
+
+        <nav class="tasks-tabs" style="margin-bottom: 4px;">
+          <button id="trashTab_leads" class="tasks-tab active" type="button" onclick="setRecycleBinTab('lead')">
+            <span>🗂️ לידים שנמחקו</span>
+            <span id="trashCount_leads" class="tasks-tab-count">(0)</span>
+          </button>
+          <button id="trashTab_tasks" class="tasks-tab" type="button" onclick="setRecycleBinTab('task')">
+            <span>📋 משימות שנמחקו</span>
+            <span id="trashCount_tasks" class="tasks-tab-count">(0)</span>
+          </button>
+        </nav>
+
+        <div id="recycleBinListContainer" class="list-manager"></div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn" type="button" onclick="closeRecycleBinModal()">סגור</button>
       </div>
     </div>
   </div>
@@ -3720,11 +3755,31 @@ function toggleTaskDone(taskId) {
 }
 
 function deleteTask(taskId) {
+  const task = (state.tasks || []).find((t) => t.id === taskId);
+  if (!task) return;
+
+  const lead = getLeadById(task.leadId);
+  const typeInfo = TASK_TYPE_META[task.type] || TASK_TYPE_META.task;
+  const archiveId = "ARC_T_" + Date.now();
+  const currentUser = document.getElementById("currentUserBadge")?.textContent || "בית היוגה";
+
+  state.deletedArchive = state.deletedArchive || [];
+  state.deletedArchive.unshift({
+    archiveId,
+    itemType: "task",
+    title: `${typeInfo.label}${lead ? " · " + lead.name : ""}`,
+    subtitle: `${formatDateDisplay(task.dueDate)} בשעה ${task.dueTime || "10:00"}${task.note ? " — " + task.note : ""}`,
+    deletedAt: new Date().toLocaleString("he-IL"),
+    deletedBy: currentUser,
+    itemJson: JSON.stringify(task),
+    relatedTasksJson: "[]",
+  });
+
   state.tasks = (state.tasks || []).filter((t) => t.id !== taskId);
   saveState();
   renderAll();
   if (activeDrawerLeadId) renderDrawerContent(activeDrawerLeadId);
-  showToast("🗑️ הפעילות הוסרה");
+  showUndoToast(`🗑️ הפעילות הועברה לסל המיחזור`, archiveId);
 }
 
 function openNewTaskModal(preselectedLeadId = null) {
@@ -4506,13 +4561,31 @@ function handleDrawerSaveLeadDetails(event, leadId) {
 function deleteLead(leadId) {
   const lead = getLeadById(leadId);
   if (!lead) return;
-  if (!confirm(`האם למחוק את הליד "${lead.name}" ואת כל המשימות המשויכות אליו?`)) return;
+  if (!confirm(`האם להעביר את הליד "${lead.name}" (והמשימות המשויכות אליו) לסל המיחזור?`)) return;
+
+  const relatedTasks = (state.tasks || []).filter((t) => t.leadId === leadId);
+  const stage = getStageById(lead.stageId);
+  const archiveId = "ARC_L_" + Date.now();
+  const currentUser = document.getElementById("currentUserBadge")?.textContent || "בית היוגה";
+
+  state.deletedArchive = state.deletedArchive || [];
+  state.deletedArchive.unshift({
+    archiveId,
+    itemType: "lead",
+    title: `${lead.name} (${lead.phone || ""})`,
+    subtitle: `שלב: ${stage ? stage.name : "—"} · ${lead.platform || "אתר"} · ${relatedTasks.length} משימות ו-${(lead.notes || []).length} הערות`,
+    deletedAt: new Date().toLocaleString("he-IL"),
+    deletedBy: currentUser,
+    itemJson: JSON.stringify(lead),
+    relatedTasksJson: JSON.stringify(relatedTasks),
+  });
+
   state.leads = (state.leads || []).filter((l) => l.id !== leadId);
   state.tasks = (state.tasks || []).filter((t) => t.leadId !== leadId);
   saveState();
   closeLeadDrawer();
   renderAll();
-  showToast(`🗑️ הליד "${lead.name}" נמחק`);
+  showUndoToast(`🗑️ הליד "${lead.name}" הועבר לסל המיחזור`, archiveId);
 }
 
 function handleDrawerCreateActivity(event, leadId) {
@@ -4819,6 +4892,7 @@ function pushStateToCloudNow() {
       { email: "dgescheidt3@gmail.com", name: "דורון (מנהל מערכת)", receiveDailyEmail: true },
       { email: "lightsofyoga@gmail.com", name: "בית היוגה", receiveDailyEmail: true },
     ],
+    deletedArchive: state.deletedArchive || [],
   };
 
   setSyncIndicator("saving", "שומר ל-Google Sheets…");
@@ -4893,6 +4967,7 @@ function applyServerState(serverState) {
     }
     if (Array.isArray(serverState.allowedUsers)) state.allowedUsers = serverState.allowedUsers;
     if (Array.isArray(serverState.users) && !serverState.allowedUsers) state.allowedUsers = serverState.users;
+    if (Array.isArray(serverState.deletedArchive)) state.deletedArchive = serverState.deletedArchive;
   } else {
     // User already created/edited an item while initial fetch was in flight — push merged state to cloud
     pushStateToCloudNow();
@@ -5737,6 +5812,190 @@ function exportLeadsToExcel() {
   const fileName = `beit-hayoga-leads-${getOffsetDateKey(0)}.xlsx`;
   XLSX.writeFile(wb, fileName);
   showToast(`⬇️ הקובץ "${fileName}" הורד למחשב שלך (${rows.length} לידים)`);
+}
+
+
+// ============================================================================
+// Recycle Bin (Deleted Leads & Tasks Archive) & One-Click Undo Restoration
+// ============================================================================
+
+let activeRecycleBinTab = "lead";
+
+function updateSidebarTrashBadge() {
+  const badge = document.getElementById("sidebarTrashCountBadge");
+  if (!badge) return;
+  const count = (state.deletedArchive || []).length;
+  badge.textContent = count;
+  badge.style.display = count > 0 ? "inline-block" : "none";
+}
+
+// Hook updateSidebarTrashBadge into renderAll
+const origRenderAllForTrash = renderAll;
+renderAll = function () {
+  origRenderAllForTrash();
+  updateSidebarTrashBadge();
+};
+
+function showUndoToast(message, archiveId) {
+  const container = document.getElementById("toastContainer");
+  const toast = document.createElement("div");
+  toast.className = "toast";
+  toast.style.justifyContent = "space-between";
+  toast.innerHTML = `
+    <span>${escapeHtml(message)}</span>
+    <button
+      type="button"
+      class="btn sm"
+      style="height: 26px; padding: 0 10px; font-size: 12px; background: var(--brand); color: #201700; font-weight: 800;"
+      onclick="restoreFromRecycleBin('${archiveId}'); this.closest('.toast').remove();"
+    >↩️ בטל מחיקה</button>
+  `;
+  container.appendChild(toast);
+  setTimeout(() => {
+    if (!toast.parentNode) return;
+    toast.style.opacity = "0";
+    toast.style.transition = "opacity 150ms ease-out";
+    setTimeout(() => toast.remove(), 160);
+  }, 6000);
+}
+
+function openRecycleBinModal() {
+  renderRecycleBinList();
+  document.getElementById("recycleBinModal").classList.add("open");
+}
+
+function closeRecycleBinModal() {
+  document.getElementById("recycleBinModal").classList.remove("open");
+}
+
+function setRecycleBinTab(tabType) {
+  activeRecycleBinTab = tabType;
+  document.getElementById("trashTab_leads").classList.toggle("active", tabType === "lead");
+  document.getElementById("trashTab_tasks").classList.toggle("active", tabType === "task");
+  renderRecycleBinList();
+}
+
+function renderRecycleBinList() {
+  const archive = state.deletedArchive || [];
+  const deletedLeads = archive.filter((a) => a.itemType === "lead");
+  const deletedTasks = archive.filter((a) => a.itemType === "task");
+
+  const leadsCountEl = document.getElementById("trashCount_leads");
+  const tasksCountEl = document.getElementById("trashCount_tasks");
+  if (leadsCountEl) leadsCountEl.textContent = `(${deletedLeads.length})`;
+  if (tasksCountEl) tasksCountEl.textContent = `(${deletedTasks.length})`;
+
+  const list = activeRecycleBinTab === "lead" ? deletedLeads : deletedTasks;
+  const container = document.getElementById("recycleBinListContainer");
+  if (!container) return;
+
+  if (list.length === 0) {
+    container.innerHTML = `
+      <div class="kanban-empty" style="padding: 32px 16px;">
+        אין ${activeRecycleBinTab === "lead" ? "לידים שנמחקו" : "משימות שנמחקו"} בסל המיחזור 🎉
+      </div>
+    `;
+    return;
+  }
+
+  container.innerHTML = list
+    .map(
+      (entry) => `
+      <div class="manager-row" style="justify-content: space-between; flex-wrap: wrap; gap: 10px;">
+        <div style="display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1;">
+          <div style="font-weight: 700; font-size: 14px; color: var(--text);">
+            ${entry.itemType === "lead" ? "👤" : "📋"} ${escapeHtml(entry.title)}
+          </div>
+          <div style="font-size: 12.5px; color: var(--muted);">
+            ${escapeHtml(entry.subtitle || "")}
+          </div>
+          <div style="font-size: 11.5px; color: var(--faint);">
+            נמחק ב-${escapeHtml(entry.deletedAt || "")} ע"י ${escapeHtml(entry.deletedBy || "בית היוגה")}
+          </div>
+        </div>
+        <div style="display: flex; align-items: center; gap: 8px; flex-shrink: 0;">
+          <button
+            class="btn sm"
+            style="background: var(--green);"
+            type="button"
+            onclick="restoreFromRecycleBin('${entry.archiveId}')"
+          >♻️ שחזר למערכת</button>
+          <button
+            class="btn danger sm"
+            type="button"
+            onclick="permanentlyDeleteFromRecycleBin('${entry.archiveId}')"
+            title="מחיקה לצמיתות מסל המיחזור"
+          >✕ לצמיתות</button>
+        </div>
+      </div>
+    `
+    )
+    .join("");
+}
+
+function restoreFromRecycleBin(archiveId) {
+  const archive = state.deletedArchive || [];
+  const idx = archive.findIndex((a) => a.archiveId === archiveId);
+  if (idx === -1) return;
+
+  const entry = archive[idx];
+
+  try {
+    if (entry.itemType === "lead") {
+      const leadObj = JSON.parse(entry.itemJson);
+      const relatedTasks = entry.relatedTasksJson ? JSON.parse(entry.relatedTasksJson) : [];
+
+      // Ensure target stage still exists, otherwise place in first stage
+      if (!getStageById(leadObj.stageId) && state.stages.length > 0) {
+        leadObj.stageId = state.stages[0].id;
+      }
+
+      state.leads = state.leads || [];
+      if (!state.leads.some((l) => l.id === leadObj.id)) {
+        state.leads.unshift(leadObj);
+      }
+
+      state.tasks = state.tasks || [];
+      relatedTasks.forEach((t) => {
+        if (!state.tasks.some((existingT) => existingT.id === t.id)) {
+          state.tasks.push(t);
+        }
+      });
+
+      showToast(`♻️ הליד "${leadObj.name}" שוחזר בהצלחה ללוח!`);
+    } else if (entry.itemType === "task") {
+      const taskObj = JSON.parse(entry.itemJson);
+      state.tasks = state.tasks || [];
+      if (!state.tasks.some((t) => t.id === taskObj.id)) {
+        state.tasks.push(taskObj);
+      }
+      showToast(`♻️ המשימה שוחזרה בהצלחה!`);
+    }
+
+    state.deletedArchive.splice(idx, 1);
+    saveState();
+    renderAll();
+    renderRecycleBinList();
+    if (activeDrawerLeadId) renderDrawerContent(activeDrawerLeadId);
+  } catch (err) {
+    console.error("Restore error:", err);
+    showToast("⚠️ שגיאה בשחזור הפריט מסל המיחזור");
+  }
+}
+
+function permanentlyDeleteFromRecycleBin(archiveId) {
+  const archive = state.deletedArchive || [];
+  const entry = archive.find((a) => a.archiveId === archiveId);
+  if (!entry) return;
+
+  if (!confirm(`אימות 1 מתוך 2: האם למחוק לצמיתות את "${entry.title}" מסל המיחזור? פעולה זו אינה ניתנת לשחזור.`)) return;
+  if (!confirm(`אימות 2 מתוך 2 (סופי): אנא אשר מחיקה לצמיתות של "${entry.title}".`)) return;
+
+  state.deletedArchive = archive.filter((a) => a.archiveId !== archiveId);
+  saveState();
+  renderAll();
+  renderRecycleBinList();
+  showToast(`🗑️ הפריט "${entry.title}" נמחק לצמיתות מסל המיחזור`);
 }
 
 </script>

@@ -20,6 +20,7 @@ const SHEET_NAMES = {
   STAGES: "Stages",
   RULES: "Rules",
   USERS: "AllowedUsers",
+  ARCHIVE: "DeletedArchive",
 };
 
 const TASK_TYPE_LABELS = {
@@ -80,6 +81,7 @@ function doGet(e) {
       stages: stages,
       rules: readSheetObjects_(SHEET_NAMES.RULES),
       users: users,
+      deletedArchive: readSheetObjects_(SHEET_NAMES.ARCHIVE),
     };
 
     return ContentService.createTextOutput(JSON.stringify(payload)).setMimeType(ContentService.MimeType.JSON);
@@ -207,6 +209,7 @@ function apiGetInitialState() {
     leads: readSheetObjects_(SHEET_NAMES.LEADS),
     tasks: readSheetObjects_(SHEET_NAMES.TASKS),
     allowedUsers: readSheetObjects_(SHEET_NAMES.USERS),
+    deletedArchive: readSheetObjects_(SHEET_NAMES.ARCHIVE),
   };
 }
 
@@ -233,6 +236,13 @@ function apiSyncState(payload) {
     }
     if (payload.allowedUsers) {
       writeSheetObjects_(SHEET_NAMES.USERS, ["email", "name", "accessCode", "receiveDailyEmail", "addedAt"], payload.allowedUsers);
+    }
+    if (payload.deletedArchive) {
+      writeSheetObjects_(
+        SHEET_NAMES.ARCHIVE,
+        ["archiveId", "itemType", "title", "subtitle", "deletedAt", "deletedBy", "itemJson", "relatedTasksJson"],
+        payload.deletedArchive
+      );
     }
 
     return {
@@ -579,6 +589,13 @@ function seedDefaultData_(overwriteExisting) {
   }
   if (overwriteExisting || !ss.getSheetByName(SHEET_NAMES.USERS)) {
     writeSheetObjects_(SHEET_NAMES.USERS, ["email", "name", "accessCode", "receiveDailyEmail", "addedAt"], defaultUsers);
+  }
+  if (!ss.getSheetByName(SHEET_NAMES.ARCHIVE)) {
+    writeSheetObjects_(
+      SHEET_NAMES.ARCHIVE,
+      ["archiveId", "itemType", "title", "subtitle", "deletedAt", "deletedBy", "itemJson", "relatedTasksJson"],
+      []
+    );
   }
 }
 

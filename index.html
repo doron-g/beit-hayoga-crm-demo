@@ -83,6 +83,10 @@
         <button class="nav-item" type="button" onclick="openStatusesModal()">➕ ניהול סטטוסים ועמודות</button>
         <button class="nav-item" type="button" onclick="openAutomationsModal()">⚡ אוטומציות מעבר עמודות</button>
         <button class="nav-item" type="button" onclick="openImportExcelModal()">⬆️ ייבוא לידים מאקסל</button>
+        <button class="nav-item" type="button" onclick="openRecycleBinModal()">
+          <span>🗑️ סל מיחזור</span>
+          <span id="sidebarTrashCountBadge" style="margin-inline-start: auto; background: rgba(239,68,68,0.2); color: #fca5a5; font-size: 11px; padding: 1px 7px; border-radius: 99px; font-weight: 700; display: none;">0</span>
+        </button>
         <button class="nav-item" type="button" onclick="openUsersAndEmailModal()">🔐 מורשים ומייל יומי</button>
       </nav>
 
@@ -691,6 +695,37 @@
         <button id="confirmImportBtn" class="btn" type="button" disabled onclick="executeExcelImport()">
           ✅ ייבא לידים למערכת
         </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL 7: Recycle Bin (Deleted Leads & Tasks Archive) -->
+  <div id="recycleBinModal" class="modal-backdrop" onclick="if(event.target===this) closeRecycleBinModal()">
+    <div class="modal-panel" style="max-width: 740px;">
+      <div class="modal-head">
+        <h2>🗑️ סל מיחזור — שחזור לידים ומשימות שנמחקו</h2>
+        <button class="btn secondary sm" type="button" onclick="closeRecycleBinModal()">✕</button>
+      </div>
+      <div class="modal-body">
+        <p style="margin: 0; color: var(--muted); font-size: 13.5px;">
+          כל ליד או משימה שנמחקים במערכת נשמרים כאן (ובלשונית <code>DeletedArchive</code> בגוגל שיטס) לגיבוי מלא. ניתן לשחזר כל פריט בלחיצה אחת בדיוק למקומו הקודם.
+        </p>
+
+        <nav class="tasks-tabs" style="margin-bottom: 4px;">
+          <button id="trashTab_leads" class="tasks-tab active" type="button" onclick="setRecycleBinTab('lead')">
+            <span>🗂️ לידים שנמחקו</span>
+            <span id="trashCount_leads" class="tasks-tab-count">(0)</span>
+          </button>
+          <button id="trashTab_tasks" class="tasks-tab" type="button" onclick="setRecycleBinTab('task')">
+            <span>📋 משימות שנמחקו</span>
+            <span id="trashCount_tasks" class="tasks-tab-count">(0)</span>
+          </button>
+        </nav>
+
+        <div id="recycleBinListContainer" class="list-manager"></div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn" type="button" onclick="closeRecycleBinModal()">סגור</button>
       </div>
     </div>
   </div>
