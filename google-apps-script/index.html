@@ -2269,7 +2269,7 @@ button, a, [role="button"], .nav-item, .view-tab, .tasks-tab, .act-check, .kanba
         </div>
       </div>
 
-      <div id="syncStatusBadge" class="local-badge-sidebar" style="background: rgba(22, 179, 100, 0.16); border-color: rgba(22, 179, 100, 0.4); color: #a6f4c5;">
+      <div id="syncStatusBadge" class="local-badge-sidebar" style="background: rgba(22, 179, 100, 0.16); border-color: rgba(22, 179, 100, 0.4); color: #a6f4c5; cursor: pointer;" onclick="pullFromCloudNow(true)" title="לחץ לרענון נתונים מיידי מ-Google Sheets">
         <span id="syncStatusIcon">☁️</span>
         <span id="syncStatusText">מחובר ל-Google Sheets ✓</span>
       </div>
@@ -4889,6 +4889,9 @@ document.addEventListener("DOMContentLoaded", () => {
 let syncTimeoutId = null;
 let hasLoadedFromCloud = false;
 let hasPendingLocalMutations = false;
+let isSyncSaveInFlight = false;
+let isSyncPullInFlight = false;
+let lastMutationTimestamp = 0;
 const isRunningInGoogleAppsScript = typeof google !== "undefined" && google.script && google.script.run;
 const GAS_CLOUD_API_URL = "https://script.google.com/macros/s/AKfycbz0N5z3Kmf6-CPJFwZsKtULi-uw5wHEeZVMiQC3OGF9WaqXKXTxVTEF-h2qnby-VxeC/exec";
 
@@ -4922,9 +4925,12 @@ const originalLocalSaveState = saveState;
 saveState = function (isBootOrReadOnly = false) {
   originalLocalSaveState();
 
-  if (!isBootOrReadOnly) {
-    hasPendingLocalMutations = true;
+  if (isBootOrReadOnly) {
+    return;
   }
+
+  hasPendingLocalMutations = true;
+  lastMutationTimestamp = Date.now();
 
   if (!hasLoadedFromCloud) {
     return;
@@ -4951,33 +4957,43 @@ function pushStateToCloudNow() {
 
   syncTimeoutId = setTimeout(() => {
     hasPendingLocalMutations = false;
+    isSyncSaveInFlight = true;
+    const saveStartedAt = Date.now();
+
     if (isRunningInGoogleAppsScript) {
       google.script.run
         .withSuccessHandler(() => {
+          isSyncSaveInFlight = false;
+          lastMutationTimestamp = Date.now();
           setSyncIndicator("saved", "מסונכרן עם Google Sheets ✓");
         })
         .withFailureHandler((err) => {
+          isSyncSaveInFlight = false;
           console.error("Google Sheets sync error:", err);
           setSyncIndicator("error", "שגיאת סנכרון לשיטס");
           showToast("⚠️ שגיאה בשמירה ל-Google Sheets: " + (err.message || err));
         })
         .apiSyncState(syncPayload);
     } else if (GAS_CLOUD_API_URL) {
-      fetch(GAS_CLOUD_API_URL, {
+      fetch(GAS_CLOUD_API_URL + "?_t=" + saveStartedAt, {
         method: "POST",
+        cache: "no-store",
         headers: { "Content-Type": "text/plain;charset=utf-8" },
         body: JSON.stringify({ action: "syncState", payload: syncPayload }),
       })
         .then((r) => r.json())
         .then(() => {
+          isSyncSaveInFlight = false;
+          lastMutationTimestamp = Date.now();
           setSyncIndicator("saved", "מסונכרן עם Google Sheets ✓");
         })
         .catch((err) => {
+          isSyncSaveInFlight = false;
           console.error("Cloud sync error:", err);
           setSyncIndicator("error", "שגיאת סנכרון לשיטס");
         });
     }
-  }, 250);
+  }, 200);
 }
 
 // Override resetDemoData to also reset Google Sheets when in Apps Script
@@ -5200,36 +5216,102 @@ function installDailyTriggersNow() {
   }
 }
 
-// Automatically pull live state from Google Sheets on boot (both in Apps Script AND on GitHub Pages!)
-document.addEventListener("DOMContentLoaded", () => {
+// ============================================================================
+// Live Multi-Device Auto-Refresh Engine (Every 20s + Instant on Focus/Visibility)
+// ============================================================================
+
+function isUserBusyEditingOrDragging() {
+  if (draggedLeadId) return true;
+  if (hasPendingLocalMutations || isSyncSaveInFlight) return true;
+  // Don't overwrite state within 4 seconds after a local save completed
+  if (Date.now() - lastMutationTimestamp < 4000) return true;
+  // Don't re-render the board if a modal or drawer form input currently has keyboard focus
+  const activeEl = document.activeElement;
+  if (activeEl && (activeEl.tagName === "INPUT" || activeEl.tagName === "TEXTAREA" || activeEl.tagName === "SELECT")) {
+    if (activeEl.id !== "searchInput" && activeEl.id !== "tasksSearchInput") {
+      return true;
+    }
+  }
+  return false;
+}
+
+function pullFromCloudNow(isManualClick = false) {
+  if (isSyncPullInFlight || isSyncSaveInFlight || hasPendingLocalMutations) return;
+  if (!isManualClick && isUserBusyEditingOrDragging()) return;
+
+  isSyncPullInFlight = true;
+  const pullStartedAt = Date.now();
+  if (isManualClick) {
+    setSyncIndicator("saving", "מרענן מ-Google Sheets…");
+  }
+
   if (isRunningInGoogleAppsScript) {
-    setSyncIndicator("saving", "טוען נתונים מ-Google Sheets…");
     google.script.run
       .withSuccessHandler((serverState) => {
+        isSyncPullInFlight = false;
+        // Abort applying if user started a local edit while pull was in flight
+        if (!isManualClick && (hasPendingLocalMutations || isSyncSaveInFlight || lastMutationTimestamp > pullStartedAt)) {
+          return;
+        }
         applyServerState(serverState);
         setSyncIndicator("saved", "מחובר ל-Google Sheets ✓");
+        if (isManualClick) showToast("🔄 הנתונים רועננו מ-Google Sheets");
       })
       .withFailureHandler((err) => {
-        console.error("Failed initial load from Google Sheets:", err);
-        setSyncIndicator("error", "שגיאת חיבור לשיטס");
-        showToast("⚠️ לא ניתן לטעון מ-Google Sheets: " + (err.message || err));
+        isSyncPullInFlight = false;
+        console.error("Failed pull from Google Sheets:", err);
+        if (isManualClick) {
+          setSyncIndicator("error", "שגיאת חיבור לשיטס");
+          showToast("⚠️ לא ניתן לטעון מ-Google Sheets: " + (err.message || err));
+        }
       })
       .apiGetInitialState();
   } else if (GAS_CLOUD_API_URL) {
-    setSyncIndicator("saving", "טוען נתונים מ-Google Sheets…");
-    fetch(GAS_CLOUD_API_URL + "?feed=daily_digest")
+    fetch(GAS_CLOUD_API_URL + "?feed=daily_digest&_t=" + pullStartedAt, {
+      method: "GET",
+      cache: "no-store",
+    })
       .then((r) => r.json())
       .then((data) => {
+        isSyncPullInFlight = false;
+        if (!isManualClick && (hasPendingLocalMutations || isSyncSaveInFlight || lastMutationTimestamp > pullStartedAt)) {
+          return;
+        }
         if (data && data.ok) {
           applyServerState(data);
           setSyncIndicator("saved", "מחובר ל-Google Sheets ✓");
+          if (isManualClick) showToast("🔄 הנתונים רועננו מ-Google Sheets");
         }
       })
       .catch((err) => {
+        isSyncPullInFlight = false;
         console.warn("Could not fetch from Google Sheets API, using local cache:", err);
         hasLoadedFromCloud = true;
       });
   }
+}
+
+document.addEventListener("DOMContentLoaded", () => {
+  // 1. Initial pull on boot
+  pullFromCloudNow(false);
+
+  // 2. Auto-refresh every 20 seconds when tab/app is visible
+  setInterval(() => {
+    if (document.visibilityState === "visible") {
+      pullFromCloudNow(false);
+    }
+  }, 20000);
+
+  // 3. Instant refresh when switching back to the app on iPhone or computer tab
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") {
+      pullFromCloudNow(false);
+    }
+  });
+
+  window.addEventListener("focus", () => {
+    pullFromCloudNow(false);
+  });
 });
 
 
