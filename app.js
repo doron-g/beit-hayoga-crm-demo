@@ -542,7 +542,7 @@ function simulateTimeTravel(minutesForward) {
 // Stage Move & Drag-and-Drop
 // ============================================================================
 
-function moveLeadToStage(leadId, newStageId, sourceLabel = "ידני") {
+function moveLeadToStage(leadId, newStageId, sourceLabel = "ידני", lostReasonOverride = null) {
   const lead = state.leads.find((l) => l.id === leadId);
   if (!lead || lead.stageId === newStageId) return;
 
@@ -550,16 +550,35 @@ function moveLeadToStage(leadId, newStageId, sourceLabel = "ידני") {
   const newStage = getStageById(newStageId);
   if (!newStage) return;
 
+  // Mandatory Lost Reason Gate when moving to "לא נסגר"
+  if (isNotClosedStage(newStage) && !lostReasonOverride) {
+    openLostReasonModal(leadId, newStageId, sourceLabel);
+    return;
+  }
+
   lead.stageId = newStageId;
   lead.stageEnteredAt = Date.now();
   delete lead.lastAutoMovedInfo;
 
   lead.notes = lead.notes || [];
-  lead.notes.unshift({
-    text: `שלב שונה מ"${oldStage ? oldStage.name : ""}" ל"${newStage.name}" (${sourceLabel})`,
-    date: new Date().toLocaleTimeString("he-IL", { hour: "2-digit", minute: "2-digit" }),
-    author: "בית היוגה",
-  });
+  if (isNotClosedStage(newStage)) {
+    const cleanReason = String(lostReasonOverride || "").trim();
+    lead.lostReason = cleanReason;
+    lead.notes.unshift({
+      text: `❌ הועבר ל"${newStage.name}" — סיבה: ${cleanReason} (${sourceLabel})`,
+      date: new Date().toLocaleTimeString("he-IL", { hour: "2-digit", minute: "2-digit" }),
+      author: "בית היוגה",
+    });
+  } else {
+    if (lead.lostReason) {
+      lead.lostReason = "";
+    }
+    lead.notes.unshift({
+      text: `שלב שונה מ"${oldStage ? oldStage.name : ""}" ל"${newStage.name}" (${sourceLabel})`,
+      date: new Date().toLocaleTimeString("he-IL", { hour: "2-digit", minute: "2-digit" }),
+      author: "בית היוגה",
+    });
+  }
 
   saveState();
   renderAll();
@@ -568,7 +587,9 @@ function moveLeadToStage(leadId, newStageId, sourceLabel = "ידני") {
   }
 
   const matchingRule = getRuleForStage(newStageId);
-  if (matchingRule) {
+  if (isNotClosedStage(newStage)) {
+    showToast(`❌ "${lead.name}" הועבר ל"${newStage.name}" (סיבה נשמרה)`);
+  } else if (matchingRule) {
     const destStage = getStageById(matchingRule.toStageId);
     showToast(
       `✅ "${lead.name}" הועבר ל"${newStage.name}". ⏱️ מתוזמן לעבור ל"${destStage?.name}" בעוד ${matchingRule.durationValue} ${UNIT_LABELS[matchingRule.durationUnit]}`
@@ -1146,6 +1167,12 @@ function renderLeadCardHtml(lead) {
 
       ${lead.meta ? `<div class="lead-meta">${escapeHtml(lead.meta)}</div>` : ""}
 
+      ${
+        lead.lostReason
+          ? `<div class="lost-reason-banner"><span>❌</span><span>סיבה: ${escapeHtml(lead.lostReason)}</span></div>`
+          : ""
+      }
+
       <div class="next-action ${nextActionClass}">
         <span>${escapeHtml(nextInfo.label)}</span>
       </div>
@@ -1197,7 +1224,9 @@ function renderListView() {
       const pfClass = getPlatformBadgeClass(lead.platform);
 
       let autoCell = `<span style="color: var(--faint);">—</span>`;
-      if (rule && ruleTarget) {
+      if (lead.lostReason) {
+        autoCell = `<span style="color: var(--red-ink); font-weight: 600;">❌ ${escapeHtml(lead.lostReason)}</span>`;
+      } else if (rule && ruleTarget) {
         const rem = Math.max(0, getRuleDurationMs(rule) - (now - enteredAt));
         autoCell = `<span style="color: #5b21b6; font-weight: 700;">⚡ ל"${escapeHtml(ruleTarget.name)}" בעוד ${formatDurationShort(rem)}</span>`;
       } else if (lead.lastAutoMovedInfo) {
@@ -1272,6 +1301,7 @@ function handleSearch(val) {
 
 function openStatusesModal() {
   renderStatusesManagerList();
+  renderLostReasonsEditors();
   document.getElementById("statusesModal").classList.add("open");
 }
 
@@ -1630,6 +1660,10 @@ function handleDrawerSaveLeadDetails(event, leadId) {
   lead.phone = document.getElementById("editLeadPhone").value.trim() || lead.phone;
   lead.email = document.getElementById("editLeadEmail").value.trim();
   lead.meta = document.getElementById("editLeadMeta").value.trim();
+  const lostReasonInput = document.getElementById("editLeadLostReason");
+  if (lostReasonInput) {
+    lead.lostReason = lostReasonInput.value.trim();
+  }
   saveState();
   renderAll();
   renderDrawerContent(leadId);
@@ -1778,11 +1812,28 @@ function renderDrawerContent(leadId) {
         <label>קמפיין / מקור</label>
         <input id="editLeadMeta" type="text" class="input-control" style="height: 34px;" value="${escapeHtml(lead.meta || "")}" />
       </div>
+      ${
+        lead.lostReason || isNotClosedStage(getStageById(lead.stageId))
+          ? `<div class="form-field">
+              <label>סיבת אי-סגירה</label>
+              <input id="editLeadLostReason" type="text" class="input-control" style="height: 34px;" value="${escapeHtml(lead.lostReason || "")}" placeholder="למה הליד לא נסגר?" />
+            </div>`
+          : ""
+      }
       <div style="display: flex; gap: 8px; justify-content: flex-end;">
         <button class="btn secondary sm" type="button" onclick="toggleDrawerEditLeadForm()">ביטול</button>
         <button class="btn sm" type="submit">שמור שינויים</button>
       </div>
     </form>
+
+    ${
+      lead.lostReason
+        ? `<div class="lost-reason-banner" style="padding: 10px 12px; font-size: 13px; margin-top: 0;">
+            <span>❌</span>
+            <span><strong>סיבת אי-סגירה:</strong> ${escapeHtml(lead.lostReason)}</span>
+          </div>`
+        : ""
+    }
 
     ${ruleBoxHtml}
 
@@ -1846,6 +1897,11 @@ function renderDrawerContent(leadId) {
       <dd>${escapeHtml(lead.meta || "—")}</dd>
       <dt>זמן בעמודה</dt>
       <dd>${formatRelativeAge(enteredAt)}</dd>
+      ${
+        lead.lostReason
+          ? `<dt style="color: var(--red-ink);">סיבת אי-סגירה</dt><dd style="color: var(--red-ink);">${escapeHtml(lead.lostReason)}</dd>`
+          : ""
+      }
     </dl>
 
     <div class="form-field">
@@ -1985,6 +2041,7 @@ function pushStateToCloudNow() {
       { email: "lightsofyoga@gmail.com", name: "בית היוגה", receiveDailyEmail: true },
     ],
     deletedArchive: state.deletedArchive || [],
+    lostReasons: getLostReasonsList(),
   };
 
   setSyncIndicator("saving", "שומר ל-Google Sheets…");
@@ -2070,6 +2127,9 @@ function applyServerState(serverState) {
     if (Array.isArray(serverState.allowedUsers)) state.allowedUsers = serverState.allowedUsers;
     if (Array.isArray(serverState.users) && !serverState.allowedUsers) state.allowedUsers = serverState.users;
     if (Array.isArray(serverState.deletedArchive)) state.deletedArchive = serverState.deletedArchive;
+    if (Array.isArray(serverState.lostReasons) && serverState.lostReasons.length > 0) {
+      state.lostReasons = serverState.lostReasons;
+    }
   } else {
     // User already created/edited an item while initial fetch was in flight — push merged state to cloud
     pushStateToCloudNow();
@@ -2978,6 +3038,7 @@ function exportLeadsToExcel() {
       "טלפון": lead.phone || "",
       "אימייל": lead.email || "",
       "שלב בפייפליין": stage ? stage.name : "",
+      "סיבת אי-סגירה": lead.lostReason || "",
       "פלטפורמה": lead.platform || "",
       "קמפיין / פרטים": lead.meta || "",
       "הערות": notesSummary,
@@ -3242,4 +3303,242 @@ function closeCustomConfirmModal() {
   if (modal) modal.classList.remove("open");
   pendingCustomConfirmCallback = null;
   customConfirmKeepOpen = false;
+}
+
+
+// ============================================================================
+// Mandatory Lost Reason Modal & Editable Quick Reasons Manager ("לא נסגר")
+// ============================================================================
+
+const DEFAULT_LOST_REASONS = [
+  "מחיר / תקציב",
+  "שעות לא מתאימות",
+  "מיקום רחוק",
+  "לא ענה / נעלם",
+  "לא רלוונטי כרגע",
+  "בחר סטודיו אחר",
+];
+
+let pendingLostMove = null;
+
+function isNotClosedStage(stage) {
+  if (!stage) return false;
+  const id = String(stage.id || "").trim();
+  const name = String(stage.name || "").trim();
+  return id === "255" || name === "לא נסגר";
+}
+
+function getLostReasonsList() {
+  if (Array.isArray(state.lostReasons) && state.lostReasons.length > 0) {
+    return state.lostReasons;
+  }
+  return [...DEFAULT_LOST_REASONS];
+}
+
+function openLostReasonModal(leadId, targetStageId, sourceLabel) {
+  const lead = getLeadById(leadId);
+  if (!lead) return;
+
+  pendingLostMove = { leadId, targetStageId, sourceLabel };
+
+  const subtitle = document.getElementById("lostReasonLeadSubtitle");
+  if (subtitle) {
+    subtitle.innerHTML = `העברת הליד <strong>"${escapeHtml(lead.name)}"</strong> לשלב <strong>"לא נסגר"</strong> מחייבת תיעוד של הסיבה.`;
+  }
+
+  const input = document.getElementById("lostReasonTextInput");
+  if (input) input.value = lead.lostReason || "";
+
+  const errEl = document.getElementById("lostReasonErrorMsg");
+  if (errEl) errEl.style.display = "none";
+
+  const editor = document.getElementById("inlineLostReasonsEditor");
+  if (editor) editor.style.display = "none";
+
+  renderLostReasonQuickChips();
+  renderLostReasonsEditors();
+  validateLostReasonInput();
+
+  document.getElementById("lostReasonModal").classList.add("open");
+  setTimeout(() => {
+    if (input) input.focus();
+  }, 120);
+}
+
+function cancelLostReasonModal() {
+  pendingLostMove = null;
+  const modal = document.getElementById("lostReasonModal");
+  if (modal) modal.classList.remove("open");
+  // Re-render so any <select> dropdown immediately reverts to the lead's original stage
+  renderAll();
+  if (activeDrawerLeadId) {
+    renderDrawerContent(activeDrawerLeadId);
+  }
+}
+
+function validateLostReasonInput() {
+  const input = document.getElementById("lostReasonTextInput");
+  const btn = document.getElementById("confirmLostReasonBtn");
+  const errEl = document.getElementById("lostReasonErrorMsg");
+  if (!input || !btn) return false;
+
+  const val = input.value.trim();
+  const isValid = val.length >= 2;
+  btn.disabled = !isValid;
+  if (errEl && isValid) {
+    errEl.style.display = "none";
+  }
+
+  // Highlight matching quick chip
+  document.querySelectorAll("#lostReasonQuickChips .reason-chip").forEach((chip) => {
+    const r = chip.getAttribute("data-reason") || "";
+    chip.classList.toggle("selected", val === r || val.startsWith(r + " —") || val.startsWith(r + " -"));
+  });
+
+  return isValid;
+}
+
+function selectQuickLostReason(reasonText) {
+  const input = document.getElementById("lostReasonTextInput");
+  if (!input) return;
+  input.value = reasonText;
+  validateLostReasonInput();
+  input.focus();
+}
+
+function confirmLostReasonModal(event) {
+  event.preventDefault();
+  const input = document.getElementById("lostReasonTextInput");
+  const errEl = document.getElementById("lostReasonErrorMsg");
+  const reason = (input ? input.value : "").trim();
+
+  if (reason.length < 2) {
+    if (errEl) errEl.style.display = "block";
+    if (input) input.focus();
+    return;
+  }
+
+  const move = pendingLostMove;
+  pendingLostMove = null;
+  const modal = document.getElementById("lostReasonModal");
+  if (modal) modal.classList.remove("open");
+
+  if (move) {
+    moveLeadToStage(move.leadId, move.targetStageId, move.sourceLabel, reason);
+  }
+}
+
+function renderLostReasonQuickChips() {
+  const wrap = document.getElementById("lostReasonQuickChips");
+  if (!wrap) return;
+  const reasons = getLostReasonsList();
+  wrap.innerHTML = reasons
+    .map(
+      (r) => `
+      <button
+        type="button"
+        class="reason-chip"
+        data-reason="${escapeHtml(r)}"
+        onclick="selectQuickLostReason(this.getAttribute('data-reason'))"
+      >${escapeHtml(r)}</button>
+    `
+    )
+    .join("");
+  validateLostReasonInput();
+}
+
+function toggleInlineLostReasonsEditor() {
+  const editor = document.getElementById("inlineLostReasonsEditor");
+  if (!editor) return;
+  const willOpen = editor.style.display === "none";
+  editor.style.display = willOpen ? "flex" : "none";
+  if (willOpen) {
+    renderLostReasonsEditors();
+  }
+}
+
+function renderLostReasonsEditors() {
+  const reasons = getLostReasonsList();
+  const html = reasons
+    .map(
+      (r, idx) => `
+      <div class="manager-row" style="padding: 6px 9px;">
+        <input
+          type="text"
+          class="input-control"
+          style="flex: 1; height: 32px; font-weight: 600;"
+          value="${escapeHtml(r)}"
+          onchange="updateLostReasonItem(${idx}, this.value)"
+        />
+        <button
+          class="btn danger sm"
+          style="height: 30px; padding: 0 9px;"
+          type="button"
+          onclick="removeLostReasonItem(${idx})"
+          title="הסר סיבה מהירה"
+        >✕</button>
+      </div>
+    `
+    )
+    .join("");
+
+  const inlineList = document.getElementById("inlineLostReasonsList");
+  const statusModalList = document.getElementById("lostReasonsManagerList");
+  if (inlineList) inlineList.innerHTML = html;
+  if (statusModalList) statusModalList.innerHTML = html;
+}
+
+function addLostReasonFromInput(inputId) {
+  const input = document.getElementById(inputId);
+  if (!input) return;
+  const text = input.value.trim();
+  if (!text) return;
+
+  const list = [...getLostReasonsList()];
+  if (list.some((r) => r.trim().toLowerCase() === text.toLowerCase())) {
+    showToast("⚠️ סיבה זו כבר קיימת ברשימה");
+    return;
+  }
+
+  list.push(text);
+  state.lostReasons = list;
+  input.value = "";
+  saveState();
+  renderLostReasonQuickChips();
+  renderLostReasonsEditors();
+  showToast(`➕ הסיבה "${text}" נוספה לרשימת הסיבות המהירות`);
+}
+
+function handleAddLostReasonFromManager(event, inputId) {
+  event.preventDefault();
+  addLostReasonFromInput(inputId);
+}
+
+function updateLostReasonItem(index, newVal) {
+  const clean = String(newVal || "").trim();
+  const list = [...getLostReasonsList()];
+  if (!clean) {
+    renderLostReasonsEditors();
+    return;
+  }
+  list[index] = clean;
+  state.lostReasons = list;
+  saveState();
+  renderLostReasonQuickChips();
+  renderLostReasonsEditors();
+  showToast("✅ הסיבה המהירה עודכנה");
+}
+
+function removeLostReasonItem(index) {
+  const list = [...getLostReasonsList()];
+  if (list.length <= 1) {
+    showToast("⚠️ חייבת להישאר לפחות סיבה מהירה אחת ברשימה");
+    return;
+  }
+  const removed = list.splice(index, 1)[0];
+  state.lostReasons = list;
+  saveState();
+  renderLostReasonQuickChips();
+  renderLostReasonsEditors();
+  showToast(`🗑️ הסיבה "${removed}" הוסרה`);
 }

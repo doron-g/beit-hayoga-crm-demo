@@ -14,6 +14,28 @@
 const PRIMARY_OWNER_EMAIL = "dgescheidt3@gmail.com";
 const SECONDARY_OWNER_EMAIL = "lightsofyoga@gmail.com";
 
+const LEAD_HEADERS = ["id", "name", "phone", "email", "stageId", "platform", "meta", "formName", "leadType", "createdAt", "stageEnteredAt", "lastAutoMovedInfo", "lostReason", "notes"];
+const LOST_REASONS_PROP_KEY = "BY_CRM_LOST_REASONS_LIST";
+const DEFAULT_LOST_REASONS = [
+  "מחיר / תקציב",
+  "שעות לא מתאימות",
+  "מיקום רחוק",
+  "לא ענה / נעלם",
+  "לא רלוונטי כרגע",
+  "בחר סטודיו אחר",
+];
+
+function getSavedLostReasons_() {
+  try {
+    const raw = PropertiesService.getDocumentProperties().getProperty(LOST_REASONS_PROP_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+    }
+  } catch (e) {}
+  return DEFAULT_LOST_REASONS;
+}
+
 const SHEET_NAMES = {
   LEADS: "Leads",
   TASKS: "Tasks",
@@ -82,6 +104,7 @@ function doGet(e) {
       rules: readSheetObjects_(SHEET_NAMES.RULES),
       users: users,
       deletedArchive: readSheetObjects_(SHEET_NAMES.ARCHIVE),
+      lostReasons: getSavedLostReasons_(),
     };
 
     return ContentService.createTextOutput(JSON.stringify(payload)).setMimeType(ContentService.MimeType.JSON);
@@ -210,6 +233,7 @@ function apiGetInitialState() {
     tasks: readSheetObjects_(SHEET_NAMES.TASKS),
     allowedUsers: readSheetObjects_(SHEET_NAMES.USERS),
     deletedArchive: readSheetObjects_(SHEET_NAMES.ARCHIVE),
+    lostReasons: getSavedLostReasons_(),
   };
 }
 
@@ -225,11 +249,7 @@ function apiSyncState(payload) {
       writeSheetObjects_(SHEET_NAMES.RULES, ["id", "fromStageId", "toStageId", "durationValue", "durationUnit", "enabled"], payload.rules);
     }
     if (payload.leads) {
-      writeSheetObjects_(
-        SHEET_NAMES.LEADS,
-        ["id", "name", "phone", "email", "stageId", "platform", "meta", "formName", "leadType", "createdAt", "stageEnteredAt", "lastAutoMovedInfo", "notes"],
-        payload.leads
-      );
+      writeSheetObjects_(SHEET_NAMES.LEADS, LEAD_HEADERS, payload.leads);
     }
     if (payload.tasks) {
       writeSheetObjects_(SHEET_NAMES.TASKS, ["id", "leadId", "type", "dueDate", "dueTime", "note", "done"], payload.tasks);
@@ -243,6 +263,11 @@ function apiSyncState(payload) {
         ["archiveId", "itemType", "title", "subtitle", "deletedAt", "deletedBy", "itemJson", "relatedTasksJson"],
         payload.deletedArchive
       );
+    }
+    if (Array.isArray(payload.lostReasons)) {
+      try {
+        PropertiesService.getDocumentProperties().setProperty(LOST_REASONS_PROP_KEY, JSON.stringify(payload.lostReasons));
+      } catch (e) {}
     }
 
     return {
@@ -315,11 +340,7 @@ function runTimeBasedAutomationsEngine_() {
   });
 
   if (changed) {
-    writeSheetObjects_(
-      SHEET_NAMES.LEADS,
-      ["id", "name", "phone", "email", "stageId", "platform", "meta", "formName", "leadType", "createdAt", "stageEnteredAt", "lastAutoMovedInfo", "notes"],
-      leads
-    );
+    writeSheetObjects_(SHEET_NAMES.LEADS, LEAD_HEADERS, leads);
   }
 }
 
@@ -578,11 +599,7 @@ function seedDefaultData_(overwriteExisting) {
     writeSheetObjects_(SHEET_NAMES.RULES, ["id", "fromStageId", "toStageId", "durationValue", "durationUnit", "enabled"], defaultRules);
   }
   if (overwriteExisting || !ss.getSheetByName(SHEET_NAMES.LEADS)) {
-    writeSheetObjects_(
-      SHEET_NAMES.LEADS,
-      ["id", "name", "phone", "email", "stageId", "platform", "meta", "formName", "leadType", "createdAt", "stageEnteredAt", "lastAutoMovedInfo", "notes"],
-      defaultLeads
-    );
+    writeSheetObjects_(SHEET_NAMES.LEADS, LEAD_HEADERS, defaultLeads);
   }
   if (overwriteExisting || !ss.getSheetByName(SHEET_NAMES.TASKS)) {
     writeSheetObjects_(SHEET_NAMES.TASKS, ["id", "leadId", "type", "dueDate", "dueTime", "note", "done"], defaultTasks);
