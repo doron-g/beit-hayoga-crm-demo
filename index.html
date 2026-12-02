@@ -11,7 +11,7 @@
   <title>בית היוגה · מערכת ניהול לידים ומשימות (CRM)</title>
   <link rel="icon" type="image/png" href="apple-touch-icon.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="https://doron-g.github.io/beit-hayoga-crm-demo/apple-touch-icon.png" />
-  <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="styles.css?v=20261202b" />
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 </head>
 <body>
@@ -69,9 +69,9 @@
         </div>
       </div>
 
-      <div id="syncStatusBadge" class="local-badge-sidebar" style="background: rgba(22, 179, 100, 0.16); border-color: rgba(22, 179, 100, 0.4); color: #a6f4c5; cursor: pointer;" onclick="pullFromCloudNow(true)" title="לחץ לרענון נתונים מיידי מ-Google Sheets">
-        <span id="syncStatusIcon">☁️</span>
-        <span id="syncStatusText">מחובר ל-Google Sheets ✓</span>
+      <div id="syncStatusBadge" class="local-badge-sidebar" style="background: rgba(245, 179, 1, 0.16); border-color: rgba(245, 179, 1, 0.4); color: #fde68a; cursor: pointer;" onclick="pullFromCloudNow(true)" title="לחץ לרענון נתונים מיידי מ-Google Sheets">
+        <span id="syncStatusIcon">⏳</span>
+        <span id="syncStatusText">מתחבר ל-Google Sheets…</span>
       </div>
 
       <nav class="nav-list" aria-label="ניווט ראשי">
@@ -110,6 +110,16 @@
         </div>
 
         <div class="topbar-actions">
+          <button
+            id="mobileSyncBadge"
+            class="mobile-sync-btn sync-saving"
+            type="button"
+            onclick="pullFromCloudNow(true)"
+            title="סטטוס סנכרון · לחץ לרענון מיידי"
+          >
+            <span id="mobileSyncIcon">⏳</span>
+            <span id="mobileSyncText">טוען…</span>
+          </button>
           <button id="headerSwitchPageBtn" class="btn secondary" type="button" onclick="switchPage('today')">
             📋 המשימות שלי
           </button>
@@ -944,6 +954,6 @@
   <!-- Toast Container -->
   <div id="toastContainer" class="toast-container"></div>
 
-  <script src="app.js"></script>
+  <script src="app.js?v=20261202b"></script>
 </body>
 </html>

@@ -55,6 +55,25 @@ function getSavedSaleOptions_() {
   return DEFAULT_SALE_OPTIONS;
 }
 
+const SYNC_REV_PROP_KEY = "BY_CRM_SYNC_REVISION";
+
+function getSyncRevision_() {
+  try {
+    const raw = PropertiesService.getDocumentProperties().getProperty(SYNC_REV_PROP_KEY);
+    const num = Number(raw);
+    if (Number.isFinite(num) && num >= 0) return num;
+  } catch (e) {}
+  return 0;
+}
+
+function bumpSyncRevision_() {
+  const nextRev = getSyncRevision_() + 1;
+  try {
+    PropertiesService.getDocumentProperties().setProperty(SYNC_REV_PROP_KEY, String(nextRev));
+  } catch (e) {}
+  return nextRev;
+}
+
 const SHEET_NAMES = {
   LEADS: "Leads",
   TASKS: "Tasks",
@@ -115,6 +134,7 @@ function doGet(e) {
 
     const payload = {
       ok: true,
+      syncRevision: getSyncRevision_(),
       todayKey: todayKey,
       lastSentDate: lastSentDate,
       tasks: tasks,
@@ -246,6 +266,8 @@ function apiGetInitialState() {
   runTimeBasedAutomationsEngine_();
 
   return {
+    ok: true,
+    syncRevision: getSyncRevision_(),
     savedSessionUser: apiGetActiveSession(),
     stages: readSheetObjects_(SHEET_NAMES.STAGES),
     rules: readSheetObjects_(SHEET_NAMES.RULES),
@@ -296,8 +318,11 @@ function apiSyncState(payload) {
       } catch (e) {}
     }
 
+    const newRev = bumpSyncRevision_();
+
     return {
       ok: true,
+      syncRevision: newRev,
       syncedAt: new Date().toISOString(),
     };
   } finally {
@@ -367,6 +392,7 @@ function runTimeBasedAutomationsEngine_() {
 
   if (changed) {
     writeSheetObjects_(SHEET_NAMES.LEADS, LEAD_HEADERS, leads);
+    bumpSyncRevision_();
   }
 }
 

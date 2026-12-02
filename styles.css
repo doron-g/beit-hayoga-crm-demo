@@ -534,6 +534,7 @@ button, input, select, textarea {
   justify-content: space-between;
   gap: 10px;
   margin-bottom: 8px;
+  flex-shrink: 0;
 }
 
 .kanban {
@@ -541,19 +542,19 @@ button, input, select, textarea {
   gap: 12px;
   width: 100%;
   max-width: 100%;
-  height: calc(100vh - 290px);
-  min-height: 360px;
-  overflow-x: auto;
+  flex: 1 1 auto;
+  min-height: 280px;
+  overflow-x: scroll;
   overflow-y: hidden;
-  padding-bottom: 12px;
+  padding-bottom: 10px;
   align-items: stretch;
   scrollbar-gutter: stable;
-  scrollbar-width: thin;
-  scrollbar-color: #98a2b3 #e4e7ec;
+  scrollbar-width: auto;
+  scrollbar-color: #667085 #e4e7ec;
 }
 
 .kanban::-webkit-scrollbar {
-  height: 10px;
+  height: 12px;
 }
 
 .kanban::-webkit-scrollbar-track {
@@ -562,13 +563,14 @@ button, input, select, textarea {
 }
 
 .kanban::-webkit-scrollbar-thumb {
-  background: #98a2b3;
+  background: #667085;
   border-radius: 999px;
+  border: 2px solid #e4e7ec;
 }
 
 @media (hover: hover) and (pointer: fine) {
   .kanban::-webkit-scrollbar-thumb:hover {
-    background: #667085;
+    background: #344054;
   }
 }
 
@@ -1698,8 +1700,10 @@ button, a, [role="button"], .nav-item, .view-tab, .tasks-tab, .act-check, .kanba
 
   /* Horizontal scroll-snap Kanban on Phone */
   .kanban {
+    flex: none;
     height: auto;
     min-height: 0;
+    overflow-x: auto;
     scroll-snap-type: x mandatory;
     -webkit-overflow-scrolling: touch;
     touch-action: pan-x pan-y;
@@ -2335,5 +2339,106 @@ button, a, [role="button"], .nav-item, .view-tab, .tasks-tab, .act-check, .kanba
 @media (max-width: 768px) {
   .kanban-scroll-bar {
     display: none;
+  }
+}
+
+/* ============================================================================
+   Desktop Locked-Viewport Flex Shell (Guarantees Always-Visible Bottom Kanban Scrollbar)
+   ============================================================================ */
+
+@media (min-width: 769px) {
+  html, body {
+    height: 100%;
+    overflow: hidden;
+  }
+
+  .app-shell {
+    height: 100vh;
+    max-height: 100vh;
+    width: 100vw;
+    max-width: 100vw;
+    overflow: hidden;
+  }
+
+  .main-area {
+    height: 100vh;
+    overflow: hidden;
+  }
+
+  #pageCrm.app-content {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    padding-bottom: 10px;
+  }
+
+  #pageCrm .crm-toolbar,
+  #pageCrm .automation-strip,
+  #pageCrm .kanban-scroll-bar {
+    flex-shrink: 0;
+  }
+
+  #pageToday.app-content {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+  }
+
+  #listView.list-view-container {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+  }
+}
+
+/* ============================================================================
+   Compact Mobile Sync Status & Manual Refresh Button (Visible on <= 768px)
+   ============================================================================ */
+
+.mobile-sync-btn {
+  display: none;
+  align-items: center;
+  gap: 4px;
+  height: 32px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--panel-2);
+  color: var(--text);
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  touch-action: manipulation;
+  transition: transform 150ms ease-out, background-color 160ms ease-out, border-color 160ms ease-out;
+}
+
+.mobile-sync-btn:active {
+  transform: scale(0.96);
+}
+
+.mobile-sync-btn.sync-saved {
+  background: var(--green-soft);
+  border-color: var(--green-border);
+  color: var(--green-ink);
+}
+
+.mobile-sync-btn.sync-saving {
+  background: var(--amber-soft);
+  border-color: var(--amber-border);
+  color: var(--amber-ink);
+}
+
+.mobile-sync-btn.sync-error {
+  background: var(--red-soft);
+  border-color: var(--red-border);
+  color: var(--red-ink);
+}
+
+@media (max-width: 768px) {
+  .mobile-sync-btn {
+    display: inline-flex;
   }
 }

@@ -469,6 +469,12 @@ function switchPage(pageName) {
 // ============================================================================
 
 function evaluateAutomationRules() {
+  // Never auto-mutate or overwrite cloud state before initial sync completes
+  if (typeof hasLoadedFromCloud !== "undefined" && !hasLoadedFromCloud) {
+    updateLiveCountdowns();
+    return;
+  }
+
   const now = Date.now();
   let movedCount = 0;
 
@@ -1224,7 +1230,7 @@ function renderLeadCardHtml(lead) {
         <select
           class="lead-stage-select"
           aria-label="שינוי סטטוס מהיר"
-          onchange="moveLeadToStage('${lead.id}', this.value, 'בחירה מהכרטיס')"
+          onchange="this.blur(); moveLeadToStage('${lead.id}', this.value, 'בחירה מהכרטיס')"
         >
           ${stageOptionsHtml}
         </select>
@@ -1288,7 +1294,7 @@ function renderListView() {
           </td>
           <td dir="ltr">${escapeHtml(lead.email || "—")}</td>
           <td onclick="event.stopPropagation()">
-            <select class="lead-stage-select" onchange="moveLeadToStage('${lead.id}', this.value, 'תצוגת רשימה')">
+            <select class="lead-stage-select" onchange="this.blur(); moveLeadToStage('${lead.id}', this.value, 'תצוגת רשימה')">
               ${stageOptions}
             </select>
           </td>
@@ -1882,7 +1888,7 @@ function renderDrawerContent(leadId) {
 
     <div class="form-field">
       <label>שלב בפייפליין</label>
-      <select class="input-control" onchange="moveLeadToStage('${lead.id}', this.value, 'חלונית פרטי ליד')">
+      <select class="input-control" onchange="this.blur(); moveLeadToStage('${lead.id}', this.value, 'חלונית פרטי ליד')">
         ${stageOptions}
       </select>
     </div>
@@ -2020,38 +2026,94 @@ document.addEventListener("DOMContentLoaded", () => {
 // Google Sheets Cloud Sync & Authorized Users / Daily Email Trigger Integration
 // ============================================================================
 
-let syncTimeoutId = null;
 let hasLoadedFromCloud = false;
 let hasPendingLocalMutations = false;
+let queuedPushAfterBoot = false;
 let isSyncSaveInFlight = false;
+let needsAnotherPush = false;
 let isSyncPullInFlight = false;
 let lastMutationTimestamp = 0;
+let lastKnownServerRevision = null;
+let syncRetryTimer = null;
+let syncRetryAttempts = 0;
 const isRunningInGoogleAppsScript = typeof google !== "undefined" && google.script && google.script.run;
 const GAS_CLOUD_API_URL = "https://script.google.com/macros/s/AKfycbz0N5z3Kmf6-CPJFwZsKtULi-uw5wHEeZVMiQC3OGF9WaqXKXTxVTEF-h2qnby-VxeC/exec";
 
-function setSyncIndicator(status, text) {
+function formatSyncTimeNow() {
+  try {
+    return new Date().toLocaleTimeString("he-IL", { hour: "2-digit", minute: "2-digit" });
+  } catch (e) {
+    return "";
+  }
+}
+
+function setSyncIndicator(status, text, mobileShortText) {
   const badge = document.getElementById("syncStatusBadge");
   const icon = document.getElementById("syncStatusIcon");
   const label = document.getElementById("syncStatusText");
-  if (!badge || !icon || !label) return;
 
-  label.textContent = text;
-  if (status === "saving") {
-    icon.textContent = "⏳";
-    badge.style.background = "rgba(245, 179, 1, 0.16)";
-    badge.style.borderColor = "rgba(245, 179, 1, 0.4)";
-    badge.style.color = "#fde68a";
-  } else if (status === "saved") {
-    icon.textContent = "☁️";
-    badge.style.background = "rgba(22, 179, 100, 0.16)";
-    badge.style.borderColor = "rgba(22, 179, 100, 0.4)";
-    badge.style.color = "#a6f4c5";
-  } else if (status === "error") {
-    icon.textContent = "⚠️";
-    badge.style.background = "rgba(239, 68, 68, 0.18)";
-    badge.style.borderColor = "rgba(239, 68, 68, 0.45)";
-    badge.style.color = "#fca5a5";
+  const mobileBadge = document.getElementById("mobileSyncBadge");
+  const mobileIcon = document.getElementById("mobileSyncIcon");
+  const mobileLabel = document.getElementById("mobileSyncText");
+
+  const shortFallback =
+    mobileShortText ||
+    (status === "saving" ? "שומר…" : status === "error" ? "שגיאה" : formatSyncTimeNow() || "מסונכרן");
+
+  if (badge && icon && label) {
+    label.textContent = text;
+    if (status === "saving") {
+      icon.textContent = "⏳";
+      badge.style.background = "rgba(245, 179, 1, 0.16)";
+      badge.style.borderColor = "rgba(245, 179, 1, 0.4)";
+      badge.style.color = "#fde68a";
+    } else if (status === "saved") {
+      icon.textContent = "☁️";
+      badge.style.background = "rgba(22, 179, 100, 0.16)";
+      badge.style.borderColor = "rgba(22, 179, 100, 0.4)";
+      badge.style.color = "#a6f4c5";
+    } else if (status === "error") {
+      icon.textContent = "⚠️";
+      badge.style.background = "rgba(239, 68, 68, 0.18)";
+      badge.style.borderColor = "rgba(239, 68, 68, 0.45)";
+      badge.style.color = "#fca5a5";
+    }
   }
+
+  if (mobileBadge && mobileIcon && mobileLabel) {
+    mobileLabel.textContent = shortFallback;
+    mobileBadge.classList.remove("sync-saving", "sync-saved", "sync-error");
+    if (status === "saving") {
+      mobileIcon.textContent = "⏳";
+      mobileBadge.classList.add("sync-saving");
+    } else if (status === "saved") {
+      mobileIcon.textContent = "☁️";
+      mobileBadge.classList.add("sync-saved");
+    } else if (status === "error") {
+      mobileIcon.textContent = "⚠️";
+      mobileBadge.classList.add("sync-error");
+    }
+  }
+}
+
+function clearSyncRetryTimer() {
+  if (syncRetryTimer) {
+    clearTimeout(syncRetryTimer);
+    syncRetryTimer = null;
+  }
+}
+
+function scheduleSyncRetry() {
+  clearSyncRetryTimer();
+  const delays = [3000, 6000, 12000, 20000];
+  const delay = delays[Math.min(syncRetryAttempts, delays.length - 1)];
+  syncRetryAttempts++;
+  syncRetryTimer = setTimeout(() => {
+    syncRetryTimer = null;
+    if (hasPendingLocalMutations && !isSyncSaveInFlight) {
+      pushStateToCloudNow();
+    }
+  }, delay);
 }
 
 // Override saveState to sync directly with Google Sheets (works both in Apps Script AND on GitHub Pages!)
@@ -2067,14 +2129,16 @@ saveState = function (isBootOrReadOnly = false) {
   lastMutationTimestamp = Date.now();
 
   if (!hasLoadedFromCloud) {
+    queuedPushAfterBoot = true;
+    setSyncIndicator("saving", "ממתין לסיום טעינה ושומר…", "ממתין…");
     return;
   }
 
   pushStateToCloudNow();
 };
 
-function pushStateToCloudNow() {
-  const syncPayload = {
+function buildSyncPayloadSnapshot() {
+  return {
     stages: state.stages,
     rules: state.rules,
     leads: state.leads,
@@ -2087,60 +2151,107 @@ function pushStateToCloudNow() {
     lostReasons: getLostReasonsList(),
     saleOptions: getSaleOptionsList(),
   };
+}
 
-  setSyncIndicator("saving", "שומר ל-Google Sheets…");
-  if (syncTimeoutId) clearTimeout(syncTimeoutId);
+function pushStateToCloudNow() {
+  // Strict serialized queue: never send 2 concurrent POSTs that can overwrite each other out of order
+  if (isSyncSaveInFlight) {
+    needsAnotherPush = true;
+    setSyncIndicator("saving", "שומר שינויים נוספים…", "שומר…");
+    return;
+  }
 
-  syncTimeoutId = setTimeout(() => {
-    hasPendingLocalMutations = false;
-    isSyncSaveInFlight = true;
-    const saveStartedAt = Date.now();
+  clearSyncRetryTimer();
+  isSyncSaveInFlight = true;
+  needsAnotherPush = false;
+  const saveStartedAt = Date.now();
+  const syncPayload = buildSyncPayloadSnapshot();
 
-    if (isRunningInGoogleAppsScript) {
-      google.script.run
-        .withSuccessHandler(() => {
-          isSyncSaveInFlight = false;
-          lastMutationTimestamp = Date.now();
-          setSyncIndicator("saved", "מסונכרן עם Google Sheets ✓");
-        })
-        .withFailureHandler((err) => {
-          isSyncSaveInFlight = false;
-          console.error("Google Sheets sync error:", err);
-          setSyncIndicator("error", "שגיאת סנכרון לשיטס");
-          showToast("⚠️ שגיאה בשמירה ל-Google Sheets: " + (err.message || err));
-        })
-        .apiSyncState(syncPayload);
-    } else if (GAS_CLOUD_API_URL) {
-      fetch(GAS_CLOUD_API_URL + "?_t=" + saveStartedAt, {
-        method: "POST",
-        cache: "no-store",
-        headers: { "Content-Type": "text/plain;charset=utf-8" },
-        body: JSON.stringify({ action: "syncState", payload: syncPayload }),
-      })
-        .then((r) => r.json())
-        .then(() => {
-          isSyncSaveInFlight = false;
-          lastMutationTimestamp = Date.now();
-          setSyncIndicator("saved", "מסונכרן עם Google Sheets ✓");
-        })
-        .catch((err) => {
-          isSyncSaveInFlight = false;
-          console.error("Cloud sync error:", err);
-          setSyncIndicator("error", "שגיאת סנכרון לשיטס");
-        });
+  setSyncIndicator("saving", "שומר ל-Google Sheets…", "שומר…");
+
+  const handleSaveSuccess = (res) => {
+    isSyncSaveInFlight = false;
+    syncRetryAttempts = 0;
+    lastMutationTimestamp = Date.now();
+    if (res && typeof res.syncRevision === "number") {
+      lastKnownServerRevision = res.syncRevision;
     }
-  }, 200);
+
+    if (needsAnotherPush) {
+      needsAnotherPush = false;
+      pushStateToCloudNow();
+      return;
+    }
+
+    hasPendingLocalMutations = false;
+    queuedPushAfterBoot = false;
+    const t = formatSyncTimeNow();
+    setSyncIndicator("saved", `סונכרן עם שיטס · ${t} ✓`, t || "מסונכרן");
+  };
+
+  const handleSaveFailure = (err) => {
+    isSyncSaveInFlight = false;
+    hasPendingLocalMutations = true;
+    console.error("Google Sheets sync error:", err);
+    setSyncIndicator("error", "שגיאת שמירה — מנסה שוב… (לחץ לניסיון מיידי)", "שגיאה · לחץ");
+    if (syncRetryAttempts === 0) {
+      showToast("⚠️ שגיאה בשמירה ל-Google Sheets — המערכת תנסה שוב אוטומטית");
+    }
+    scheduleSyncRetry();
+  };
+
+  if (isRunningInGoogleAppsScript) {
+    google.script.run
+      .withSuccessHandler((res) => {
+        if (res && res.ok === false) {
+          handleSaveFailure(res.error || "Server returned ok:false");
+          return;
+        }
+        handleSaveSuccess(res);
+      })
+      .withFailureHandler(handleSaveFailure)
+      .apiSyncState(syncPayload);
+  } else if (GAS_CLOUD_API_URL) {
+    const bodyStr = JSON.stringify({ action: "syncState", payload: syncPayload });
+    const fetchOpts = {
+      method: "POST",
+      cache: "no-store",
+      headers: { "Content-Type": "text/plain;charset=utf-8" },
+      body: bodyStr,
+    };
+    // keepalive lets mobile Safari finish the save even if user switches apps right after tapping
+    if (bodyStr.length < 60000) {
+      fetchOpts.keepalive = true;
+    }
+
+    fetch(GAS_CLOUD_API_URL + "?_t=" + saveStartedAt, fetchOpts)
+      .then((r) => {
+        if (!r.ok) throw new Error("HTTP " + r.status);
+        return r.json();
+      })
+      .then((data) => {
+        if (!data || data.ok !== true) {
+          throw new Error((data && data.error) || "Sync rejected by server");
+        }
+        handleSaveSuccess(data);
+      })
+      .catch(handleSaveFailure);
+  } else {
+    isSyncSaveInFlight = false;
+    hasPendingLocalMutations = false;
+  }
 }
 
 // Override resetDemoData to also reset Google Sheets when in Apps Script
 const originalLocalResetDemoData = resetDemoData;
 resetDemoData = function () {
   if (typeof google !== "undefined" && google.script && google.script.run) {
-    setSyncIndicator("saving", "מאפס נתונים בשיטס…");
+    setSyncIndicator("saving", "מאפס נתונים בשיטס…", "מאפס…");
     google.script.run
       .withSuccessHandler((serverState) => {
-        applyServerState(serverState);
-        setSyncIndicator("saved", "מסונכרן עם Google Sheets ✓");
+        applyServerState(serverState, true);
+        const t = formatSyncTimeNow();
+        setSyncIndicator("saved", `סונכרן עם שיטס · ${t} ✓`, t);
         showToast("🔄 הנתונים ב-Google Sheets אופסו לברירת המחדל");
       })
       .withFailureHandler((err) => {
@@ -2152,34 +2263,47 @@ resetDemoData = function () {
   }
 };
 
-function applyServerState(serverState) {
+function applyServerState(serverState, forceApply = false) {
   if (!serverState) return;
-  const wasWaitingWithMutations = !hasLoadedFromCloud && hasPendingLocalMutations;
+
+  const isFirstBoot = !hasLoadedFromCloud;
+  const serverRev = typeof serverState.syncRevision === "number" ? serverState.syncRevision : null;
   hasLoadedFromCloud = true;
 
-  if (!wasWaitingWithMutations) {
-    if (Array.isArray(serverState.stages) && serverState.stages.length > 0) state.stages = serverState.stages;
-    if (Array.isArray(serverState.rules)) state.rules = serverState.rules;
-    if (Array.isArray(serverState.leads)) state.leads = serverState.leads;
-    if (Array.isArray(serverState.tasks)) {
-      state.tasks = serverState.tasks.map((t) => ({
-        ...t,
-        dueDate: normalizeDateString(t.dueDate),
-        dueTime: normalizeTimeString(t.dueTime),
-      }));
-    }
-    if (Array.isArray(serverState.allowedUsers)) state.allowedUsers = serverState.allowedUsers;
-    if (Array.isArray(serverState.users) && !serverState.allowedUsers) state.allowedUsers = serverState.users;
-    if (Array.isArray(serverState.deletedArchive)) state.deletedArchive = serverState.deletedArchive;
-    if (Array.isArray(serverState.lostReasons) && serverState.lostReasons.length > 0) {
-      state.lostReasons = serverState.lostReasons;
-    }
-    if (Array.isArray(serverState.saleOptions) && serverState.saleOptions.length > 0) {
-      state.saleOptions = serverState.saleOptions;
-    }
-  } else {
-    // User already created/edited an item while initial fetch was in flight — push merged state to cloud
+  // If user mutated locally while initial boot fetch was in flight, push those mutations instead of overwriting them
+  if (isFirstBoot && (queuedPushAfterBoot || hasPendingLocalMutations)) {
+    queuedPushAfterBoot = false;
     pushStateToCloudNow();
+    return;
+  }
+
+  // Skip unnecessary DOM teardown on background polls if server revision has not changed
+  if (!isFirstBoot && !forceApply && serverRev !== null && lastKnownServerRevision !== null && serverRev === lastKnownServerRevision) {
+    return;
+  }
+
+  if (serverRev !== null) {
+    lastKnownServerRevision = serverRev;
+  }
+
+  if (Array.isArray(serverState.stages) && serverState.stages.length > 0) state.stages = serverState.stages;
+  if (Array.isArray(serverState.rules)) state.rules = serverState.rules;
+  if (Array.isArray(serverState.leads)) state.leads = serverState.leads;
+  if (Array.isArray(serverState.tasks)) {
+    state.tasks = serverState.tasks.map((t) => ({
+      ...t,
+      dueDate: normalizeDateString(t.dueDate),
+      dueTime: normalizeTimeString(t.dueTime),
+    }));
+  }
+  if (Array.isArray(serverState.allowedUsers)) state.allowedUsers = serverState.allowedUsers;
+  if (Array.isArray(serverState.users) && !serverState.allowedUsers) state.allowedUsers = serverState.users;
+  if (Array.isArray(serverState.deletedArchive)) state.deletedArchive = serverState.deletedArchive;
+  if (Array.isArray(serverState.lostReasons) && serverState.lostReasons.length > 0) {
+    state.lostReasons = serverState.lostReasons;
+  }
+  if (Array.isArray(serverState.saleOptions) && serverState.saleOptions.length > 0) {
+    state.saleOptions = serverState.saleOptions;
   }
 
   // Auto-unlock login screen if Google Sheets DocumentProperties saved the logged-in user!
@@ -2210,6 +2334,37 @@ function applyServerState(serverState) {
 
   originalLocalSaveState();
   renderAll();
+
+  // Keep open Lead Drawer in sync with incoming cloud changes
+  if (activeDrawerLeadId) {
+    const stillExists = getLeadById(activeDrawerLeadId);
+    if (!stillExists) {
+      closeLeadDrawer();
+      showToast("ℹ️ הליד שהיה פתוח נמחק ממכשיר אחר");
+    } else {
+      const drawerEl = document.getElementById("drawerBodyContent");
+      const activeEl = document.activeElement;
+      const isTypingInsideDrawer =
+        drawerEl &&
+        activeEl &&
+        drawerEl.contains(activeEl) &&
+        (activeEl.tagName === "INPUT" || activeEl.tagName === "TEXTAREA");
+      if (!isTypingInsideDrawer) {
+        renderDrawerContent(activeDrawerLeadId);
+      }
+    }
+  }
+
+  // Keep open Recycle Bin & Statuses/Options editors in sync
+  const recycleModal = document.getElementById("recycleBinModal");
+  if (recycleModal && recycleModal.classList.contains("open")) {
+    renderRecycleBinList();
+  }
+  const statusesModal = document.getElementById("statusesModal");
+  if (statusesModal && statusesModal.classList.contains("open")) {
+    if (typeof renderLostReasonsEditors === "function") renderLostReasonsEditors();
+    if (typeof renderSaleOptionsEditors === "function") renderSaleOptionsEditors();
+  }
 }
 
 // ============================================================================
@@ -2359,17 +2514,23 @@ function installDailyTriggersNow() {
 }
 
 // ============================================================================
-// Live Multi-Device Auto-Refresh Engine (Every 20s + Instant on Focus/Visibility)
+// Live Multi-Device Auto-Refresh Engine (Every 15s + Instant on Focus/Visibility/Online)
 // ============================================================================
 
 function isUserBusyEditingOrDragging() {
   if (draggedLeadId) return true;
   if (hasPendingLocalMutations || isSyncSaveInFlight) return true;
-  // Don't overwrite state within 4 seconds after a local save completed
-  if (Date.now() - lastMutationTimestamp < 4000) return true;
-  // Don't re-render the board if a modal or drawer form input currently has keyboard focus
+  // Don't overwrite state within 3 seconds after a local save completed
+  if (Date.now() - lastMutationTimestamp < 3000) return true;
+  // Pause background re-render while an interactive entry modal is open
+  const blockingModals = ["lostReasonModal", "saleOptionModal", "newLeadModal", "newTaskModal", "importExcelModal"];
+  for (const mId of blockingModals) {
+    const m = document.getElementById(mId);
+    if (m && m.classList.contains("open")) return true;
+  }
+  // Only pause when actively typing inside a text input/textarea (never block because of a lingering <select>!)
   const activeEl = document.activeElement;
-  if (activeEl && (activeEl.tagName === "INPUT" || activeEl.tagName === "TEXTAREA" || activeEl.tagName === "SELECT")) {
+  if (activeEl && (activeEl.tagName === "INPUT" || activeEl.tagName === "TEXTAREA")) {
     if (activeEl.id !== "searchInput" && activeEl.id !== "tasksSearchInput") {
       return true;
     }
@@ -2378,58 +2539,85 @@ function isUserBusyEditingOrDragging() {
 }
 
 function pullFromCloudNow(isManualClick = false) {
+  // If user clicks sync badge while local changes are pending/failed, push them immediately instead of ignoring the click!
+  if (isManualClick && hasPendingLocalMutations) {
+    if (!isSyncSaveInFlight) {
+      showToast("⏳ משדר שינויים מקומיים ל-Google Sheets…");
+      pushStateToCloudNow();
+    }
+    return;
+  }
+
   if (isSyncPullInFlight || isSyncSaveInFlight || hasPendingLocalMutations) return;
-  if (!isManualClick && isUserBusyEditingOrDragging()) return;
+  if (!isManualClick && hasLoadedFromCloud && isUserBusyEditingOrDragging()) return;
 
   isSyncPullInFlight = true;
   const pullStartedAt = Date.now();
-  if (isManualClick) {
-    setSyncIndicator("saving", "מרענן מ-Google Sheets…");
+  if (isManualClick || !hasLoadedFromCloud) {
+    setSyncIndicator("saving", isManualClick ? "מרענן מ-Google Sheets…" : "טוען מ-Google Sheets…", "מרענן…");
   }
+
+  const handlePullSuccess = (serverState) => {
+    isSyncPullInFlight = false;
+
+    // Never deadlock on boot if user edited while initial pull was running
+    if (!hasLoadedFromCloud && (hasPendingLocalMutations || queuedPushAfterBoot)) {
+      hasLoadedFromCloud = true;
+      queuedPushAfterBoot = false;
+      pushStateToCloudNow();
+      return;
+    }
+
+    // Abort applying background pull if user started a local edit while pull was in flight
+    if (!isManualClick && (hasPendingLocalMutations || isSyncSaveInFlight || lastMutationTimestamp > pullStartedAt)) {
+      return;
+    }
+
+    if (serverState && serverState.ok !== false) {
+      applyServerState(serverState, isManualClick);
+      const t = formatSyncTimeNow();
+      setSyncIndicator("saved", `סונכרן עם שיטס · ${t} ✓`, t || "מסונכרן");
+      if (isManualClick) showToast("🔄 הנתונים רועננו מ-Google Sheets");
+    } else {
+      setSyncIndicator("error", "שגיאה בקריאה משיטס · לחץ לרענון", "שגיאה");
+    }
+  };
+
+  const handlePullFailure = (err) => {
+    isSyncPullInFlight = false;
+    console.warn("Could not pull from Google Sheets:", err);
+    if (!hasLoadedFromCloud) {
+      hasLoadedFromCloud = true;
+      if (queuedPushAfterBoot || hasPendingLocalMutations) {
+        queuedPushAfterBoot = false;
+        pushStateToCloudNow();
+      }
+    }
+    setSyncIndicator("error", "אין חיבור לשיטס · לחץ לרענון", "מנותק");
+    if (isManualClick) {
+      showToast("⚠️ לא ניתן לטעון מ-Google Sheets: " + (err && err.message ? err.message : err));
+    }
+  };
 
   if (isRunningInGoogleAppsScript) {
     google.script.run
-      .withSuccessHandler((serverState) => {
-        isSyncPullInFlight = false;
-        // Abort applying if user started a local edit while pull was in flight
-        if (!isManualClick && (hasPendingLocalMutations || isSyncSaveInFlight || lastMutationTimestamp > pullStartedAt)) {
-          return;
-        }
-        applyServerState(serverState);
-        setSyncIndicator("saved", "מחובר ל-Google Sheets ✓");
-        if (isManualClick) showToast("🔄 הנתונים רועננו מ-Google Sheets");
-      })
-      .withFailureHandler((err) => {
-        isSyncPullInFlight = false;
-        console.error("Failed pull from Google Sheets:", err);
-        if (isManualClick) {
-          setSyncIndicator("error", "שגיאת חיבור לשיטס");
-          showToast("⚠️ לא ניתן לטעון מ-Google Sheets: " + (err.message || err));
-        }
-      })
+      .withSuccessHandler(handlePullSuccess)
+      .withFailureHandler(handlePullFailure)
       .apiGetInitialState();
   } else if (GAS_CLOUD_API_URL) {
     fetch(GAS_CLOUD_API_URL + "?feed=daily_digest&_t=" + pullStartedAt, {
       method: "GET",
       cache: "no-store",
     })
-      .then((r) => r.json())
-      .then((data) => {
-        isSyncPullInFlight = false;
-        if (!isManualClick && (hasPendingLocalMutations || isSyncSaveInFlight || lastMutationTimestamp > pullStartedAt)) {
-          return;
-        }
-        if (data && data.ok) {
-          applyServerState(data);
-          setSyncIndicator("saved", "מחובר ל-Google Sheets ✓");
-          if (isManualClick) showToast("🔄 הנתונים רועננו מ-Google Sheets");
-        }
+      .then((r) => {
+        if (!r.ok) throw new Error("HTTP " + r.status);
+        return r.json();
       })
-      .catch((err) => {
-        isSyncPullInFlight = false;
-        console.warn("Could not fetch from Google Sheets API, using local cache:", err);
-        hasLoadedFromCloud = true;
-      });
+      .then(handlePullSuccess)
+      .catch(handlePullFailure);
+  } else {
+    isSyncPullInFlight = false;
+    hasLoadedFromCloud = true;
   }
 }
 
@@ -2437,22 +2625,63 @@ document.addEventListener("DOMContentLoaded", () => {
   // 1. Initial pull on boot
   pullFromCloudNow(false);
 
-  // 2. Auto-refresh every 20 seconds when tab/app is visible
+  // Safety fallback: never leave hasLoadedFromCloud stuck false if boot fetch hangs
+  setTimeout(() => {
+    if (!hasLoadedFromCloud) {
+      hasLoadedFromCloud = true;
+      if (queuedPushAfterBoot || hasPendingLocalMutations) {
+        queuedPushAfterBoot = false;
+        pushStateToCloudNow();
+      }
+    }
+  }, 8000);
+
+  // 2. Auto-refresh every 15 seconds when tab/app is visible (and retry any unsynced push)
   setInterval(() => {
     if (document.visibilityState === "visible") {
-      pullFromCloudNow(false);
+      if (hasPendingLocalMutations && !isSyncSaveInFlight) {
+        pushStateToCloudNow();
+      } else {
+        pullFromCloudNow(false);
+      }
     }
-  }, 20000);
+  }, 15000);
 
-  // 3. Instant refresh when switching back to the app on iPhone or computer tab
+  // 3. Flush unsynced changes when leaving app on iPhone, and pull fresh data when returning
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") {
-      pullFromCloudNow(false);
+    if (document.visibilityState === "hidden") {
+      if (hasPendingLocalMutations && !isSyncSaveInFlight) {
+        pushStateToCloudNow();
+      }
+    } else if (document.visibilityState === "visible") {
+      if (hasPendingLocalMutations && !isSyncSaveInFlight) {
+        pushStateToCloudNow();
+      } else {
+        pullFromCloudNow(false);
+      }
+    }
+  });
+
+  window.addEventListener("pagehide", () => {
+    if (hasPendingLocalMutations && !isSyncSaveInFlight) {
+      pushStateToCloudNow();
     }
   });
 
   window.addEventListener("focus", () => {
-    pullFromCloudNow(false);
+    if (hasPendingLocalMutations && !isSyncSaveInFlight) {
+      pushStateToCloudNow();
+    } else {
+      pullFromCloudNow(false);
+    }
+  });
+
+  window.addEventListener("online", () => {
+    if (hasPendingLocalMutations && !isSyncSaveInFlight) {
+      pushStateToCloudNow();
+    } else {
+      pullFromCloudNow(false);
+    }
   });
 });
 
