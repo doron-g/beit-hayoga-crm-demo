@@ -542,7 +542,7 @@ function simulateTimeTravel(minutesForward) {
 // Stage Move & Drag-and-Drop
 // ============================================================================
 
-function moveLeadToStage(leadId, newStageId, sourceLabel = "ידני", lostReasonOverride = null) {
+function moveLeadToStage(leadId, newStageId, sourceLabel = "ידני", extraOverride = null) {
   const lead = state.leads.find((l) => l.id === leadId);
   if (!lead || lead.stageId === newStageId) return;
 
@@ -550,9 +550,32 @@ function moveLeadToStage(leadId, newStageId, sourceLabel = "ידני", lostReaso
   const newStage = getStageById(newStageId);
   if (!newStage) return;
 
+  const lostReasonOverride =
+    typeof extraOverride === "string"
+      ? extraOverride
+      : extraOverride && extraOverride.lostReason
+      ? extraOverride.lostReason
+      : null;
+
+  const saleOptionOverride =
+    extraOverride && typeof extraOverride === "object" && extraOverride.saleOption
+      ? extraOverride.saleOption
+      : null;
+
+  const saleExtraNote =
+    extraOverride && typeof extraOverride === "object" && extraOverride.saleExtraNote
+      ? extraOverride.saleExtraNote
+      : "";
+
   // Mandatory Lost Reason Gate when moving to "לא נסגר"
   if (isNotClosedStage(newStage) && !lostReasonOverride) {
     openLostReasonModal(leadId, newStageId, sourceLabel);
+    return;
+  }
+
+  // Mandatory Sale Option Gate when moving to "מכירה"
+  if (isSaleStage(newStage) && !saleOptionOverride) {
+    openSaleOptionModal(leadId, newStageId, sourceLabel);
     return;
   }
 
@@ -560,12 +583,24 @@ function moveLeadToStage(leadId, newStageId, sourceLabel = "ידני", lostReaso
   lead.stageEnteredAt = Date.now();
   delete lead.lastAutoMovedInfo;
 
-  lead.notes = lead.notes || [];
+  lead.notes = Array.isArray(lead.notes) ? lead.notes : [];
   if (isNotClosedStage(newStage)) {
     const cleanReason = String(lostReasonOverride || "").trim();
     lead.lostReason = cleanReason;
     lead.notes.unshift({
       text: `❌ הועבר ל"${newStage.name}" — סיבה: ${cleanReason} (${sourceLabel})`,
+      date: new Date().toLocaleTimeString("he-IL", { hour: "2-digit", minute: "2-digit" }),
+      author: "בית היוגה",
+    });
+  } else if (isSaleStage(newStage)) {
+    if (lead.lostReason) {
+      lead.lostReason = "";
+    }
+    const cleanSale = String(saleOptionOverride || "").trim();
+    const extraPart = saleExtraNote ? ` — ${saleExtraNote}` : "";
+    // Prepends to existing notes without ever overwriting previous notes
+    lead.notes.unshift({
+      text: `🎉 נסגרה מכירה: ${cleanSale}${extraPart} (${sourceLabel})`,
       date: new Date().toLocaleTimeString("he-IL", { hour: "2-digit", minute: "2-digit" }),
       author: "בית היוגה",
     });
@@ -589,6 +624,11 @@ function moveLeadToStage(leadId, newStageId, sourceLabel = "ידני", lostReaso
   const matchingRule = getRuleForStage(newStageId);
   if (isNotClosedStage(newStage)) {
     showToast(`❌ "${lead.name}" הועבר ל"${newStage.name}" (סיבה נשמרה)`);
+  } else if (isSaleStage(newStage)) {
+    const ruleHint = matchingRule
+      ? ` · ⏱️ יעבור ל"${getStageById(matchingRule.toStageId)?.name}" בעוד ${matchingRule.durationValue} ${UNIT_LABELS[matchingRule.durationUnit]}`
+      : "";
+    showToast(`🎉 "${lead.name}" הועבר למכירה (${saleOptionOverride}) — נשמר בהערות${ruleHint}`);
   } else if (matchingRule) {
     const destStage = getStageById(matchingRule.toStageId);
     showToast(
@@ -1280,6 +1320,8 @@ function setViewMode(mode) {
   document.getElementById("tabKanban").classList.toggle("active", mode === "kanban");
   document.getElementById("tabList").classList.toggle("active", mode === "list");
   document.getElementById("kanbanView").style.display = mode === "kanban" ? "flex" : "none";
+  const scrollCtrl = document.getElementById("kanbanScrollControls");
+  if (scrollCtrl) scrollCtrl.style.display = mode === "kanban" ? "" : "none";
   document.getElementById("listView").style.display = mode === "list" ? "block" : "none";
   renderAll();
 }
@@ -1302,6 +1344,7 @@ function handleSearch(val) {
 function openStatusesModal() {
   renderStatusesManagerList();
   renderLostReasonsEditors();
+  renderSaleOptionsEditors();
   document.getElementById("statusesModal").classList.add("open");
 }
 
@@ -2042,6 +2085,7 @@ function pushStateToCloudNow() {
     ],
     deletedArchive: state.deletedArchive || [],
     lostReasons: getLostReasonsList(),
+    saleOptions: getSaleOptionsList(),
   };
 
   setSyncIndicator("saving", "שומר ל-Google Sheets…");
@@ -2129,6 +2173,9 @@ function applyServerState(serverState) {
     if (Array.isArray(serverState.deletedArchive)) state.deletedArchive = serverState.deletedArchive;
     if (Array.isArray(serverState.lostReasons) && serverState.lostReasons.length > 0) {
       state.lostReasons = serverState.lostReasons;
+    }
+    if (Array.isArray(serverState.saleOptions) && serverState.saleOptions.length > 0) {
+      state.saleOptions = serverState.saleOptions;
     }
   } else {
     // User already created/edited an item while initial fetch was in flight — push merged state to cloud
@@ -3542,3 +3589,262 @@ function removeLostReasonItem(index) {
   renderLostReasonsEditors();
   showToast(`🗑️ הסיבה "${removed}" הוסרה`);
 }
+
+
+// ============================================================================
+// Mandatory Sale Package Modal & Editable Sale Options Manager ("מכירה")
+// ============================================================================
+
+const DEFAULT_SALE_OPTIONS = [
+  "מנוי 330",
+  "מנוי 280",
+  "כרטיסייה 7",
+  "כרטיסיה מוזלת",
+];
+
+let pendingSaleMove = null;
+let selectedSaleOptionText = "";
+
+function isSaleStage(stage) {
+  if (!stage) return false;
+  const id = String(stage.id || "").trim();
+  const name = String(stage.name || "").trim();
+  return id === "254" || name === "מכירה";
+}
+
+function getSaleOptionsList() {
+  if (Array.isArray(state.saleOptions) && state.saleOptions.length > 0) {
+    return state.saleOptions;
+  }
+  return [...DEFAULT_SALE_OPTIONS];
+}
+
+function openSaleOptionModal(leadId, targetStageId, sourceLabel) {
+  const lead = getLeadById(leadId);
+  if (!lead) return;
+
+  pendingSaleMove = { leadId, targetStageId, sourceLabel };
+  selectedSaleOptionText = "";
+
+  const subtitle = document.getElementById("saleOptionLeadSubtitle");
+  if (subtitle) {
+    subtitle.innerHTML = `העברת הליד <strong>"${escapeHtml(lead.name)}"</strong> לשלב <strong>"מכירה"</strong> מחייבת בחירת חבילה. הבחירה תתווסף להערות הליד מבלי לדרוס הערות קודמות.`;
+  }
+
+  const extraInput = document.getElementById("saleExtraNoteInput");
+  if (extraInput) extraInput.value = "";
+
+  const errEl = document.getElementById("saleOptionErrorMsg");
+  if (errEl) errEl.style.display = "none";
+
+  const editor = document.getElementById("inlineSaleOptionsEditor");
+  if (editor) editor.style.display = "none";
+
+  const confirmBtn = document.getElementById("confirmSaleOptionBtn");
+  if (confirmBtn) confirmBtn.disabled = true;
+
+  renderSaleOptionQuickChips();
+  renderSaleOptionsEditors();
+
+  document.getElementById("saleOptionModal").classList.add("open");
+}
+
+function cancelSaleOptionModal() {
+  pendingSaleMove = null;
+  selectedSaleOptionText = "";
+  const modal = document.getElementById("saleOptionModal");
+  if (modal) modal.classList.remove("open");
+  renderAll();
+  if (activeDrawerLeadId) {
+    renderDrawerContent(activeDrawerLeadId);
+  }
+}
+
+function selectSaleOption(optionText) {
+  selectedSaleOptionText = String(optionText || "").trim();
+  const confirmBtn = document.getElementById("confirmSaleOptionBtn");
+  const errEl = document.getElementById("saleOptionErrorMsg");
+  if (confirmBtn) confirmBtn.disabled = !selectedSaleOptionText;
+  if (errEl && selectedSaleOptionText) errEl.style.display = "none";
+
+  document.querySelectorAll("#saleOptionQuickChips .sale-chip").forEach((chip) => {
+    const val = chip.getAttribute("data-sale-option") || "";
+    chip.classList.toggle("selected", val === selectedSaleOptionText);
+  });
+}
+
+function confirmSaleOptionModal(event) {
+  event.preventDefault();
+  const errEl = document.getElementById("saleOptionErrorMsg");
+  if (!selectedSaleOptionText) {
+    if (errEl) errEl.style.display = "block";
+    return;
+  }
+
+  const extraInput = document.getElementById("saleExtraNoteInput");
+  const extraNote = extraInput ? extraInput.value.trim() : "";
+
+  const move = pendingSaleMove;
+  const chosenOption = selectedSaleOptionText;
+  pendingSaleMove = null;
+  selectedSaleOptionText = "";
+
+  const modal = document.getElementById("saleOptionModal");
+  if (modal) modal.classList.remove("open");
+
+  if (move) {
+    moveLeadToStage(move.leadId, move.targetStageId, move.sourceLabel, {
+      saleOption: chosenOption,
+      saleExtraNote: extraNote,
+    });
+  }
+}
+
+function renderSaleOptionQuickChips() {
+  const wrap = document.getElementById("saleOptionQuickChips");
+  if (!wrap) return;
+  const options = getSaleOptionsList();
+  wrap.innerHTML = options
+    .map(
+      (opt) => `
+      <button
+        type="button"
+        class="sale-chip ${opt === selectedSaleOptionText ? "selected" : ""}"
+        data-sale-option="${escapeHtml(opt)}"
+        onclick="selectSaleOption(this.getAttribute('data-sale-option'))"
+      >🎉 ${escapeHtml(opt)}</button>
+    `
+    )
+    .join("");
+}
+
+function toggleInlineSaleOptionsEditor() {
+  const editor = document.getElementById("inlineSaleOptionsEditor");
+  if (!editor) return;
+  const willOpen = editor.style.display === "none";
+  editor.style.display = willOpen ? "flex" : "none";
+  if (willOpen) {
+    renderSaleOptionsEditors();
+  }
+}
+
+function renderSaleOptionsEditors() {
+  const options = getSaleOptionsList();
+  const html = options
+    .map(
+      (opt, idx) => `
+      <div class="manager-row" style="padding: 6px 9px;">
+        <input
+          type="text"
+          class="input-control"
+          style="flex: 1; height: 32px; font-weight: 600;"
+          value="${escapeHtml(opt)}"
+          onchange="updateSaleOptionItem(${idx}, this.value)"
+        />
+        <button
+          class="btn danger sm"
+          style="height: 30px; padding: 0 9px;"
+          type="button"
+          onclick="removeSaleOptionItem(${idx})"
+          title="הסר אופציית מכירה"
+        >✕</button>
+      </div>
+    `
+    )
+    .join("");
+
+  const inlineList = document.getElementById("inlineSaleOptionsList");
+  const statusModalList = document.getElementById("saleOptionsManagerList");
+  if (inlineList) inlineList.innerHTML = html;
+  if (statusModalList) statusModalList.innerHTML = html;
+}
+
+function addSaleOptionFromInput(inputId) {
+  const input = document.getElementById(inputId);
+  if (!input) return;
+  const text = input.value.trim();
+  if (!text) return;
+
+  const list = [...getSaleOptionsList()];
+  if (list.some((o) => o.trim().toLowerCase() === text.toLowerCase())) {
+    showToast("⚠️ אופציית מכירה זו כבר קיימת ברשימה");
+    return;
+  }
+
+  list.push(text);
+  state.saleOptions = list;
+  input.value = "";
+  saveState();
+  renderSaleOptionQuickChips();
+  renderSaleOptionsEditors();
+  showToast(`➕ האופציה "${text}" נוספה לרשימת המכירות`);
+}
+
+function handleAddSaleOptionFromManager(event, inputId) {
+  event.preventDefault();
+  addSaleOptionFromInput(inputId);
+}
+
+function updateSaleOptionItem(index, newVal) {
+  const clean = String(newVal || "").trim();
+  const list = [...getSaleOptionsList()];
+  if (!clean) {
+    renderSaleOptionsEditors();
+    return;
+  }
+  const oldVal = list[index];
+  list[index] = clean;
+  state.saleOptions = list;
+  if (selectedSaleOptionText === oldVal) {
+    selectedSaleOptionText = clean;
+  }
+  saveState();
+  renderSaleOptionQuickChips();
+  renderSaleOptionsEditors();
+  showToast("✅ אופציית המכירה עודכנה");
+}
+
+function removeSaleOptionItem(index) {
+  const list = [...getSaleOptionsList()];
+  if (list.length <= 1) {
+    showToast("⚠️ חייבת להישאר לפחות אופציית מכירה אחת ברשימה");
+    return;
+  }
+  const removed = list.splice(index, 1)[0];
+  state.saleOptions = list;
+  if (selectedSaleOptionText === removed) {
+    selectedSaleOptionText = "";
+    const confirmBtn = document.getElementById("confirmSaleOptionBtn");
+    if (confirmBtn) confirmBtn.disabled = true;
+  }
+  saveState();
+  renderSaleOptionQuickChips();
+  renderSaleOptionsEditors();
+  showToast(`🗑️ האופציה "${removed}" הוסרה`);
+}
+
+// ============================================================================
+// Desktop Kanban Horizontal Scroll Helper (RTL Buttons + Shift + Wheel)
+// ============================================================================
+
+function scrollKanbanBy(deltaPx) {
+  const board = document.getElementById("kanbanView");
+  if (!board) return;
+  board.scrollBy({ left: deltaPx, behavior: "smooth" });
+}
+
+document.addEventListener("DOMContentLoaded", () => {
+  const board = document.getElementById("kanbanView");
+  if (board) {
+    board.addEventListener(
+      "wheel",
+      (e) => {
+        if (e.shiftKey && Math.abs(e.deltaY) > 0) {
+          e.preventDefault();
+          board.scrollLeft -= e.deltaY;
+        }
+      },
+      { passive: false }
+    );
+  }
+});

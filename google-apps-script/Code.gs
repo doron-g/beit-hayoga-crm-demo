@@ -36,6 +36,25 @@ function getSavedLostReasons_() {
   return DEFAULT_LOST_REASONS;
 }
 
+const SALE_OPTIONS_PROP_KEY = "BY_CRM_SALE_OPTIONS_LIST";
+const DEFAULT_SALE_OPTIONS = [
+  "מנוי 330",
+  "מנוי 280",
+  "כרטיסייה 7",
+  "כרטיסיה מוזלת",
+];
+
+function getSavedSaleOptions_() {
+  try {
+    const raw = PropertiesService.getDocumentProperties().getProperty(SALE_OPTIONS_PROP_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+    }
+  } catch (e) {}
+  return DEFAULT_SALE_OPTIONS;
+}
+
 const SHEET_NAMES = {
   LEADS: "Leads",
   TASKS: "Tasks",
@@ -105,6 +124,7 @@ function doGet(e) {
       users: users,
       deletedArchive: readSheetObjects_(SHEET_NAMES.ARCHIVE),
       lostReasons: getSavedLostReasons_(),
+      saleOptions: getSavedSaleOptions_(),
     };
 
     return ContentService.createTextOutput(JSON.stringify(payload)).setMimeType(ContentService.MimeType.JSON);
@@ -234,6 +254,7 @@ function apiGetInitialState() {
     allowedUsers: readSheetObjects_(SHEET_NAMES.USERS),
     deletedArchive: readSheetObjects_(SHEET_NAMES.ARCHIVE),
     lostReasons: getSavedLostReasons_(),
+    saleOptions: getSavedSaleOptions_(),
   };
 }
 
@@ -267,6 +288,11 @@ function apiSyncState(payload) {
     if (Array.isArray(payload.lostReasons)) {
       try {
         PropertiesService.getDocumentProperties().setProperty(LOST_REASONS_PROP_KEY, JSON.stringify(payload.lostReasons));
+      } catch (e) {}
+    }
+    if (Array.isArray(payload.saleOptions)) {
+      try {
+        PropertiesService.getDocumentProperties().setProperty(SALE_OPTIONS_PROP_KEY, JSON.stringify(payload.saleOptions));
       } catch (e) {}
     }
 
