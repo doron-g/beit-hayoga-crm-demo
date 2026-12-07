@@ -1629,6 +1629,11 @@ function openNewLeadModal() {
   sel.innerHTML = state.stages
     .map((s) => `<option value="${s.id}">${escapeHtml(s.name)}</option>`)
     .join("");
+  const warnBox = document.getElementById("newLeadDupWarning");
+  if (warnBox) {
+    warnBox.style.display = "none";
+    warnBox.innerHTML = "";
+  }
   document.getElementById("newLeadModal").classList.add("open");
 }
 
@@ -1636,17 +1641,7 @@ function closeNewLeadModal() {
   document.getElementById("newLeadModal").classList.remove("open");
 }
 
-function handleCreateLead(event) {
-  event.preventDefault();
-  const name = document.getElementById("nlName").value.trim();
-  const phone = document.getElementById("nlPhone").value.trim();
-  const email = document.getElementById("nlEmail").value.trim();
-  const stageId = document.getElementById("nlStage").value;
-  const platform = document.getElementById("nlPlatform").value;
-  const meta = document.getElementById("nlMeta").value.trim();
-
-  if (!name || !phone) return;
-
+function createLeadRecordNow({ name, phone, email, stageId, platform, meta, formEl }) {
   const now = Date.now();
   const newLead = {
     id: "L" + now,
@@ -1669,8 +1664,47 @@ function handleCreateLead(event) {
   saveState();
   closeNewLeadModal();
   renderAll();
-  event.target.reset();
+  if (formEl && typeof formEl.reset === "function") formEl.reset();
+  const warnBox = document.getElementById("newLeadDupWarning");
+  if (warnBox) {
+    warnBox.style.display = "none";
+    warnBox.innerHTML = "";
+  }
   showToast(`➕ הליד "${name}" נוסף בהצלחה!`);
+}
+
+function handleCreateLead(event) {
+  event.preventDefault();
+  const formEl = event.target;
+  const name = document.getElementById("nlName").value.trim();
+  const phone = document.getElementById("nlPhone").value.trim();
+  const email = document.getElementById("nlEmail").value.trim();
+  const stageId = document.getElementById("nlStage").value;
+  const platform = document.getElementById("nlPlatform").value;
+  const meta = document.getElementById("nlMeta").value.trim();
+
+  if (!name || !phone) return;
+
+  // Phone-only duplicate check with clear alert + "צור בכל זאת" option
+  const dupMatches = findDuplicateLeadsByPhone(phone);
+  if (dupMatches.length > 0) {
+    const first = dupMatches[0];
+    const st = getStageById(first.stageId);
+    const extraCount = dupMatches.length > 1 ? ` (+${dupMatches.length - 1} נוספים)` : "";
+    openCustomConfirmDialog({
+      title: "⚠️ נמצא ליד קיים עם אותו מספר טלפון",
+      message: `המספר ${phone} כבר קיים אצל "${first.name}"${extraCount} (שלב: ${st ? st.name : "—"}).`,
+      subnote: "אפשר לבטל ולפתוח את הליד הקיים מתוך ההתראה בטופס, או לאשר יצירה של ליד נפרד בכל זאת.",
+      confirmText: "➕ צור בכל זאת",
+      danger: false,
+      onConfirm: () => {
+        createLeadRecordNow({ name, phone, email, stageId, platform, meta, formEl });
+      },
+    });
+    return;
+  }
+
+  createLeadRecordNow({ name, phone, email, stageId, platform, meta, formEl });
 }
 
 // ============================================================================
@@ -1701,8 +1735,7 @@ function toggleDrawerEditLeadForm() {
   formEl.style.display = formEl.style.display === "none" ? "flex" : "none";
 }
 
-function handleDrawerSaveLeadDetails(event, leadId) {
-  event.preventDefault();
+function commitDrawerLeadDetails(leadId) {
   const lead = getLeadById(leadId);
   if (!lead) return;
   lead.name = document.getElementById("editLeadName").value.trim() || lead.name;
@@ -1717,6 +1750,30 @@ function handleDrawerSaveLeadDetails(event, leadId) {
   renderAll();
   renderDrawerContent(leadId);
   showToast("✅ פרטי הליד עודכנו ונשמרו");
+}
+
+function handleDrawerSaveLeadDetails(event, leadId) {
+  event.preventDefault();
+  const lead = getLeadById(leadId);
+  if (!lead) return;
+
+  const newPhone = document.getElementById("editLeadPhone").value.trim();
+  const dupMatches = findDuplicateLeadsByPhone(newPhone, leadId);
+  if (dupMatches.length > 0) {
+    const first = dupMatches[0];
+    const st = getStageById(first.stageId);
+    openCustomConfirmDialog({
+      title: "⚠️ מספר הטלפון כבר קיים אצל ליד אחר",
+      message: `המספר ${newPhone} כבר משויך לליד "${first.name}" (שלב: ${st ? st.name : "—"}).`,
+      subnote: "תוכל לשמור בכל זאת, ולאחר מכן גם למזג ביניהם דרך '🔍 בדיקת כפילויות'.",
+      confirmText: "שמור בכל זאת",
+      danger: false,
+      onConfirm: () => commitDrawerLeadDetails(leadId),
+    });
+    return;
+  }
+
+  commitDrawerLeadDetails(leadId);
 }
 
 function deleteLead(leadId) {
@@ -1850,13 +1907,14 @@ function renderDrawerContent(leadId) {
       <div class="form-grid">
         <div class="form-field">
           <label>טלפון</label>
-          <input id="editLeadPhone" type="text" class="input-control" style="height: 34px;" dir="ltr" value="${escapeHtml(lead.phone)}" required />
+          <input id="editLeadPhone" type="text" class="input-control" style="height: 34px;" dir="ltr" value="${escapeHtml(lead.phone)}" oninput="checkEditLeadPhoneDuplicate('${lead.id}')" required />
         </div>
         <div class="form-field">
           <label>אימייל</label>
           <input id="editLeadEmail" type="email" class="input-control" style="height: 34px;" dir="ltr" value="${escapeHtml(lead.email || "")}" />
         </div>
       </div>
+      <div id="editLeadDupWarning" class="dup-warning-box" style="display: none;"></div>
       <div class="form-field">
         <label>קמפיין / מקור</label>
         <input id="editLeadMeta" type="text" class="input-control" style="height: 34px;" value="${escapeHtml(lead.meta || "")}" />
@@ -2116,10 +2174,12 @@ function scheduleSyncRetry() {
   }, delay);
 }
 
+let pendingAllowBulkDelete = false;
+
 // Override saveState to sync directly with Google Sheets (works both in Apps Script AND on GitHub Pages!)
 // CRITICAL SAFETY GUARD: Never allow pushing to Google Sheets before a verified cloud pull succeeds!
 const originalLocalSaveState = saveState;
-saveState = function (isBootOrReadOnly = false) {
+saveState = function (isBootOrReadOnly = false, syncOptions = null) {
   if (isBootOrReadOnly) {
     originalLocalSaveState();
     return;
@@ -2132,6 +2192,10 @@ saveState = function (isBootOrReadOnly = false) {
     return;
   }
 
+  if (syncOptions && syncOptions.allowBulkDelete) {
+    pendingAllowBulkDelete = true;
+  }
+
   originalLocalSaveState();
   hasPendingLocalMutations = true;
   lastMutationTimestamp = Date.now();
@@ -2139,8 +2203,11 @@ saveState = function (isBootOrReadOnly = false) {
 };
 
 function buildSyncPayloadSnapshot() {
+  const allowBulk = pendingAllowBulkDelete;
+  pendingAllowBulkDelete = false;
   return {
     baseRevision: lastKnownServerRevision,
+    allowBulkDelete: allowBulk,
     stages: state.stages,
     rules: state.rules,
     leads: state.leads,
@@ -4086,3 +4153,367 @@ document.addEventListener("DOMContentLoaded", () => {
     );
   }
 });
+
+// ============================================================================
+// Phone-Only Duplicate Detection (Live Alerts + Existing Leads Scanner & Merger)
+// ============================================================================
+
+const selectedPrimaryByDupPhone = {};
+
+function findDuplicateLeadsByPhone(rawPhone, excludeLeadId = null) {
+  const norm = normalizePhoneForComparison(rawPhone);
+  if (!norm || norm.length < 7) return [];
+  return (state.leads || []).filter((l) => {
+    if (excludeLeadId && l.id === excludeLeadId) return false;
+    return normalizePhoneForComparison(l.phone) === norm;
+  });
+}
+
+function getPhoneDuplicateGroups() {
+  const groupsMap = new Map();
+  (state.leads || []).forEach((lead) => {
+    const norm = normalizePhoneForComparison(lead.phone);
+    if (!norm || norm.length < 7) return;
+    if (!groupsMap.has(norm)) {
+      groupsMap.set(norm, []);
+    }
+    groupsMap.get(norm).push(lead);
+  });
+
+  const groups = [];
+  groupsMap.forEach((leadsArr, normPhone) => {
+    if (leadsArr.length > 1) {
+      groups.push({ normPhone, leads: leadsArr });
+    }
+  });
+  return groups;
+}
+
+function updateSidebarDuplicatesBadge() {
+  const badge = document.getElementById("sidebarDupCountBadge");
+  if (!badge) return;
+  const count = getPhoneDuplicateGroups().length;
+  badge.textContent = count;
+  badge.style.display = count > 0 ? "inline-block" : "none";
+}
+
+// Hook updateSidebarDuplicatesBadge into renderAll
+const origRenderAllForDups = renderAll;
+renderAll = function () {
+  origRenderAllForDups();
+  updateSidebarDuplicatesBadge();
+  const dupModal = document.getElementById("duplicatesModal");
+  if (dupModal && dupModal.classList.contains("open")) {
+    renderDuplicatesModal();
+  }
+};
+
+function checkNewLeadPhoneDuplicate() {
+  const phoneInput = document.getElementById("nlPhone");
+  const warnBox = document.getElementById("newLeadDupWarning");
+  if (!phoneInput || !warnBox) return;
+
+  const matches = findDuplicateLeadsByPhone(phoneInput.value);
+  if (matches.length === 0) {
+    warnBox.style.display = "none";
+    warnBox.innerHTML = "";
+    return;
+  }
+
+  const itemsHtml = matches
+    .slice(0, 3)
+    .map((m) => {
+      const stage = getStageById(m.stageId);
+      const notesCount = (m.notes || []).length;
+      const tasksCount = (state.tasks || []).filter((t) => t.leadId === m.id && !t.done).length;
+      return `
+        <div class="dup-match-item">
+          <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;">
+            <strong>👤 ${escapeHtml(m.name)}</strong>
+            <span class="pf-badge pf-past">${escapeHtml(stage ? stage.name : "—")}</span>
+          </div>
+          <div style="font-size: 12px; color: var(--muted);">
+            <span dir="ltr">${escapeHtml(m.phone)}</span> · ${notesCount} הערות · ${tasksCount} משימות פתוחות
+          </div>
+          <div class="dup-match-actions">
+            <button class="btn secondary sm" type="button" onclick="openExistingDuplicateFromModal('${m.id}')">👁️ פתח ליד קיים</button>
+            <button class="btn sm" style="background: var(--green);" type="button" onclick="appendNewLeadDetailsToExisting('${m.id}')">📝 הוסף פרטים כהערה לליד הקיים</button>
+          </div>
+        </div>
+      `;
+    })
+    .join("");
+
+  warnBox.innerHTML = `
+    <div class="dup-warning-head">
+      <span>⚠️</span>
+      <span>נמצא מספר טלפון זהה במערכת (${matches.length}) — ניתן לפתוח/לעדכן את הקיים או ללחוץ "צור ליד" ליצירה בכל זאת:</span>
+    </div>
+    ${itemsHtml}
+  `;
+  warnBox.style.display = "flex";
+}
+
+function openExistingDuplicateFromModal(existingLeadId) {
+  closeNewLeadModal();
+  openLeadDrawer(existingLeadId);
+}
+
+function appendNewLeadDetailsToExisting(existingLeadId) {
+  const existing = getLeadById(existingLeadId);
+  if (!existing) return;
+
+  const name = (document.getElementById("nlName")?.value || "").trim();
+  const email = (document.getElementById("nlEmail")?.value || "").trim();
+  const platform = (document.getElementById("nlPlatform")?.value || "").trim();
+  const meta = (document.getElementById("nlMeta")?.value || "").trim();
+
+  if (email && !existing.email) existing.email = email;
+  existing.notes = Array.isArray(existing.notes) ? existing.notes : [];
+  const parts = [];
+  if (name && name !== existing.name) parts.push(`שם נוסף: ${name}`);
+  if (platform) parts.push(`מקור: ${platform}`);
+  if (meta) parts.push(`פרטים: ${meta}`);
+  if (email && email !== existing.email) parts.push(`אימייל: ${email}`);
+
+  existing.notes.unshift({
+    text: `📝 פנייה נוספת מאותו טלפון${parts.length ? " — " + parts.join(" · ") : ""}`,
+    date: new Date().toLocaleTimeString("he-IL", { hour: "2-digit", minute: "2-digit" }),
+    author: "בית היוגה",
+  });
+
+  saveState();
+  closeNewLeadModal();
+  const nlForm = document.querySelector("#newLeadModal form");
+  if (nlForm) nlForm.reset();
+  renderAll();
+  openLeadDrawer(existingLeadId);
+  showToast(`✅ הפרטים נוספו כהערה לליד הקיים "${existing.name}" (ללא כפילות)`);
+}
+
+function checkEditLeadPhoneDuplicate(currentLeadId) {
+  const phoneInput = document.getElementById("editLeadPhone");
+  const warnBox = document.getElementById("editLeadDupWarning");
+  if (!phoneInput || !warnBox) return;
+
+  const matches = findDuplicateLeadsByPhone(phoneInput.value, currentLeadId);
+  if (matches.length === 0) {
+    warnBox.style.display = "none";
+    warnBox.innerHTML = "";
+    return;
+  }
+
+  const first = matches[0];
+  const st = getStageById(first.stageId);
+  warnBox.innerHTML = `
+    <div class="dup-warning-head">
+      <span>⚠️</span>
+      <span>המספר הזה כבר משויך לליד "${escapeHtml(first.name)}" (שלב: ${escapeHtml(st ? st.name : "—")})</span>
+    </div>
+    <div class="dup-match-actions">
+      <button class="btn secondary sm" type="button" onclick="openLeadDrawer('${first.id}')">👁️ עבור לליד "${escapeHtml(first.name)}"</button>
+    </div>
+  `;
+  warnBox.style.display = "flex";
+}
+
+function openDuplicatesModal() {
+  renderDuplicatesModal();
+  document.getElementById("duplicatesModal").classList.add("open");
+}
+
+function closeDuplicatesModal() {
+  document.getElementById("duplicatesModal").classList.remove("open");
+}
+
+function pickDefaultPrimaryLeadId(leadsArr) {
+  // Prefer the lead with the most notes + open tasks (or oldest record as tie-breaker)
+  let best = leadsArr[0];
+  let bestScore = -1;
+  leadsArr.forEach((l) => {
+    const notesScore = (l.notes || []).length * 3;
+    const tasksScore = (state.tasks || []).filter((t) => t.leadId === l.id).length * 4;
+    const emailScore = l.email ? 1 : 0;
+    const score = notesScore + tasksScore + emailScore;
+    if (score > bestScore) {
+      bestScore = score;
+      best = l;
+    }
+  });
+  return best ? best.id : leadsArr[0].id;
+}
+
+function selectPrimaryDuplicateLead(normPhone, leadId) {
+  selectedPrimaryByDupPhone[normPhone] = leadId;
+  renderDuplicatesModal();
+}
+
+function renderDuplicatesModal() {
+  const summaryEl = document.getElementById("duplicatesSummaryBanner");
+  const container = document.getElementById("duplicatesListContainer");
+  if (!summaryEl || !container) return;
+
+  const groups = getPhoneDuplicateGroups();
+  const totalLeads = (state.leads || []).length;
+
+  if (groups.length === 0) {
+    summaryEl.style.background = "var(--green-soft)";
+    summaryEl.style.border = "1px solid var(--green-border)";
+    summaryEl.style.color = "var(--green-ink)";
+    summaryEl.textContent = `🎉 המאגר נקי לגמרי! נסרקו ${totalLeads} לידים ולא נמצאה אף כפילות של מספר טלפון.`;
+    container.innerHTML = `
+      <div class="kanban-empty" style="padding: 28px 14px;">
+        כל מספרי הטלפון במערכת ייחודיים. אם ייווצרו בעתיד כפילויות — תופיע כאן התראה ואפשרות מיזוג בלחיצה אחת.
+      </div>
+    `;
+    return;
+  }
+
+  const totalExtraDups = groups.reduce((acc, g) => acc + (g.leads.length - 1), 0);
+  summaryEl.style.background = "var(--amber-soft)";
+  summaryEl.style.border = "1px solid var(--amber-border)";
+  summaryEl.style.color = "var(--amber-ink)";
+  summaryEl.textContent = `⚠️ נמצאו ${groups.length} קבוצות כפילות לפי מספר טלפון (${totalExtraDups} כרטיסים כפולים). בחר את הליד הראשי בכל קבוצה ולחץ "מזג" — כל ההערות והמשימות יישמרו.`;
+
+  container.innerHTML = groups
+    .map((group) => {
+      const chosenPrimaryId =
+        selectedPrimaryByDupPhone[group.normPhone] &&
+        group.leads.some((l) => l.id === selectedPrimaryByDupPhone[group.normPhone])
+          ? selectedPrimaryByDupPhone[group.normPhone]
+          : pickDefaultPrimaryLeadId(group.leads);
+      selectedPrimaryByDupPhone[group.normPhone] = chosenPrimaryId;
+
+      const optionsHtml = group.leads
+        .map((lead) => {
+          const isPrimary = lead.id === chosenPrimaryId;
+          const stage = getStageById(lead.stageId);
+          const notesCount = (lead.notes || []).length;
+          const tasksCount = (state.tasks || []).filter((t) => t.leadId === lead.id).length;
+          return `
+            <div class="dup-lead-option ${isPrimary ? "primary-selected" : ""}" onclick="selectPrimaryDuplicateLead('${escapeHtml(group.normPhone)}', '${lead.id}')">
+              <div style="display: flex; align-items: flex-start; gap: 10px; min-width: 0; flex: 1;">
+                <input type="radio" name="dupPrimary_${escapeHtml(group.normPhone)}" ${isPrimary ? "checked" : ""} style="margin-top: 3px; accent-color: var(--green);" />
+                <div style="display: flex; flex-direction: column; gap: 3px; min-width: 0;">
+                  <div style="display: flex; align-items: center; gap: 7px; flex-wrap: wrap;">
+                    <strong>${escapeHtml(lead.name)}</strong>
+                    <span class="pf-badge pf-past">${escapeHtml(stage ? stage.name : "—")}</span>
+                    ${isPrimary ? `<span class="pf-badge" style="background: var(--green); color: #fff;">✓ ראשי (יישאר)</span>` : `<span style="font-size: 11.5px; color: var(--muted);">ימוזג לראשי</span>`}
+                  </div>
+                  <div style="font-size: 12px; color: var(--muted);">
+                    📞 <span dir="ltr">${escapeHtml(lead.phone)}</span>
+                    ${lead.email ? ` · ✉️ <span dir="ltr">${escapeHtml(lead.email)}</span>` : ""}
+                    · 📝 ${notesCount} הערות · 📋 ${tasksCount} משימות
+                  </div>
+                  ${lead.meta ? `<div style="font-size: 11.5px; color: var(--faint);">${escapeHtml(lead.meta)}</div>` : ""}
+                </div>
+              </div>
+              <button
+                class="btn secondary sm"
+                type="button"
+                onclick="event.stopPropagation(); closeDuplicatesModal(); openLeadDrawer('${lead.id}');"
+                title="צפה בכרטיס הליד"
+              >👁️ פתח</button>
+            </div>
+          `;
+        })
+        .join("");
+
+      return `
+        <div class="dup-group-card">
+          <div class="dup-group-head">
+            <div style="font-weight: 700; font-size: 14px;">
+              📞 טלפון כפול: <span dir="ltr" style="color: var(--accent-ink);">${escapeHtml(group.normPhone)}</span>
+              <span style="font-size: 12px; color: var(--muted); font-weight: 600;">(${group.leads.length} כרטיסים)</span>
+            </div>
+            <button
+              class="btn sm"
+              style="background: var(--green);"
+              type="button"
+              onclick="mergeDuplicateGroup('${escapeHtml(group.normPhone)}')"
+            >🔀 מזג קבוצה לליד הראשי</button>
+          </div>
+          <div style="display: flex; flex-direction: column; gap: 7px;">
+            ${optionsHtml}
+          </div>
+        </div>
+      `;
+    })
+    .join("");
+}
+
+function mergeDuplicateGroup(normPhone) {
+  const group = getPhoneDuplicateGroups().find((g) => g.normPhone === normPhone);
+  if (!group || group.leads.length < 2) return;
+
+  const primaryId = selectedPrimaryByDupPhone[normPhone] || pickDefaultPrimaryLeadId(group.leads);
+  const primaryLead = group.leads.find((l) => l.id === primaryId) || group.leads[0];
+  const duplicatesToMerge = group.leads.filter((l) => l.id !== primaryLead.id);
+
+  openCustomConfirmDialog({
+    title: "🔀 אישור מיזוג כפילויות",
+    message: `למזג ${duplicatesToMerge.length} כרטיסים כפולים אל תוך "${primaryLead.name}" (${primaryLead.phone})?`,
+    subnote: "כל ההערות והמשימות יאוחדו לליד הראשי ללא איבוד מידע, והכרטיסים הכפולים יועברו לגיבוי בסל המיחזור.",
+    confirmText: "🔀 מזג ושמור",
+    danger: false,
+    onConfirm: () => {
+      primaryLead.notes = Array.isArray(primaryLead.notes) ? primaryLead.notes : [];
+      const existingNoteKeys = new Set(primaryLead.notes.map((n) => `${n.text}||${n.date}`));
+      const currentUser = document.getElementById("currentUserBadge")?.textContent || "בית היוגה";
+      const dupIds = new Set();
+
+      duplicatesToMerge.forEach((dup) => {
+        dupIds.add(dup.id);
+
+        // 1. Fill missing fields on primary without overwriting existing values
+        if (!primaryLead.email && dup.email) primaryLead.email = dup.email;
+        if ((!primaryLead.meta || primaryLead.meta === "ליד ידני מקומי") && dup.meta) primaryLead.meta = dup.meta;
+        if (!primaryLead.lostReason && dup.lostReason) primaryLead.lostReason = dup.lostReason;
+
+        // 2. Append non-duplicate notes without overwriting primary's existing notes
+        (dup.notes || []).forEach((n) => {
+          const key = `${n.text}||${n.date}`;
+          if (!existingNoteKeys.has(key)) {
+            existingNoteKeys.add(key);
+            primaryLead.notes.push(n);
+          }
+        });
+
+        // 3. Reassign all tasks from duplicate lead to primary lead
+        (state.tasks || []).forEach((t) => {
+          if (t.leadId === dup.id) {
+            t.leadId = primaryLead.id;
+          }
+        });
+
+        // 4. Archive the merged duplicate in Recycle Bin for full safety
+        const dupStage = getStageById(dup.stageId);
+        state.deletedArchive = state.deletedArchive || [];
+        state.deletedArchive.unshift({
+          archiveId: "ARC_MERGE_" + Date.now() + "_" + Math.floor(Math.random() * 1000),
+          itemType: "lead",
+          title: `${dup.name} (${dup.phone || ""})`,
+          subtitle: `מוזג אל "${primaryLead.name}" · שלב קודם: ${dupStage ? dupStage.name : "—"}`,
+          deletedAt: new Date().toLocaleString("he-IL"),
+          deletedBy: currentUser,
+          itemJson: JSON.stringify(dup),
+          relatedTasksJson: "[]",
+        });
+      });
+
+      primaryLead.notes.unshift({
+        text: `🔀 מוזגו ${duplicatesToMerge.length} כרטיסים כפולים (${duplicatesToMerge.map((d) => d.name).join(", ")}) — כל ההערות והמשימות אוחדו.`,
+        date: new Date().toLocaleTimeString("he-IL", { hour: "2-digit", minute: "2-digit" }),
+        author: "בית היוגה",
+      });
+
+      state.leads = (state.leads || []).filter((l) => !dupIds.has(l.id));
+      delete selectedPrimaryByDupPhone[normPhone];
+
+      saveState(false, { allowBulkDelete: duplicatesToMerge.length > 2 });
+      renderAll();
+      renderDuplicatesModal();
+      showToast(`✅ מוזגו ${duplicatesToMerge.length} כפילויות אל "${primaryLead.name}" בהצלחה!`);
+    },
+  });
+}

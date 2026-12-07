@@ -11,7 +11,7 @@
   <title>בית היוגה · מערכת ניהול לידים ומשימות (CRM)</title>
   <link rel="icon" type="image/png" href="apple-touch-icon.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="https://doron-g.github.io/beit-hayoga-crm-demo/apple-touch-icon.png" />
-  <link rel="stylesheet" href="styles.css?v=20261207a" />
+  <link rel="stylesheet" href="styles.css?v=20261207b" />
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 </head>
 <body>
@@ -83,6 +83,10 @@
         <button class="nav-item" type="button" onclick="openStatusesModal()">➕ ניהול סטטוסים ועמודות</button>
         <button class="nav-item" type="button" onclick="openAutomationsModal()">⚡ אוטומציות מעבר עמודות</button>
         <button class="nav-item" type="button" onclick="openImportExcelModal()">⬆️ ייבוא לידים מאקסל</button>
+        <button class="nav-item" type="button" onclick="openDuplicatesModal()">
+          <span>🔍 בדיקת כפילויות</span>
+          <span id="sidebarDupCountBadge" style="margin-inline-start: auto; background: rgba(245,158,11,0.22); color: #fde68a; font-size: 11px; padding: 1px 7px; border-radius: 99px; font-weight: 700; display: none;">0</span>
+        </button>
         <button class="nav-item" type="button" onclick="openRecycleBinModal()">
           <span>🗑️ סל מיחזור</span>
           <span id="sidebarTrashCountBadge" style="margin-inline-start: auto; background: rgba(239,68,68,0.2); color: #fca5a5; font-size: 11px; padding: 1px 7px; border-radius: 99px; font-weight: 700; display: none;">0</span>
@@ -493,13 +497,14 @@
           <div class="form-grid">
             <div class="form-field">
               <label for="nlPhone">טלפון *</label>
-              <input id="nlPhone" type="text" class="input-control" dir="ltr" required placeholder="050-1234567" />
+              <input id="nlPhone" type="text" class="input-control" dir="ltr" required placeholder="050-1234567" oninput="checkNewLeadPhoneDuplicate()" />
             </div>
             <div class="form-field">
               <label for="nlEmail">אימייל</label>
               <input id="nlEmail" type="email" class="input-control" dir="ltr" placeholder="dana@example.com" />
             </div>
           </div>
+          <div id="newLeadDupWarning" class="dup-warning-box" style="display: none;"></div>
           <div class="form-grid">
             <div class="form-field">
               <label for="nlStage">שלב התחלתי</label>
@@ -940,6 +945,24 @@
     </div>
   </div>
 
+  <!-- MODAL 11: Phone Duplicates Scanner & Smart Merger -->
+  <div id="duplicatesModal" class="modal-backdrop" onclick="if(event.target===this) closeDuplicatesModal()">
+    <div class="modal-panel" style="max-width: 760px;">
+      <div class="modal-head">
+        <h2>🔍 בדיקת ומיזוג כפילויות (לפי מספר טלפון)</h2>
+        <button class="btn secondary sm" type="button" onclick="closeDuplicatesModal()">✕</button>
+      </div>
+      <div class="modal-body">
+        <div id="duplicatesSummaryBanner" style="padding: 12px 14px; border-radius: 10px; font-size: 13.5px; font-weight: 600;"></div>
+        <div id="duplicatesListContainer" class="list-manager" style="gap: 12px;"></div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn secondary" type="button" onclick="renderDuplicatesModal()">🔄 סרוק שוב</button>
+        <button class="btn" type="button" onclick="closeDuplicatesModal()">סגור</button>
+      </div>
+    </div>
+  </div>
+
   <!-- DRAWER: Lead Detail & Timeline -->
   <div id="leadDrawerBackdrop" class="drawer-backdrop" onclick="if(event.target===this) closeLeadDrawer()">
     <aside class="drawer" aria-label="פרטי ליד">
@@ -954,6 +977,6 @@
   <!-- Toast Container -->
   <div id="toastContainer" class="toast-container"></div>
 
-  <script src="app.js?v=20261207a"></script>
+  <script src="app.js?v=20261207b"></script>
 </body>
 </html>
