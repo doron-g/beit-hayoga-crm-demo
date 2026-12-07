@@ -2117,28 +2117,30 @@ function scheduleSyncRetry() {
 }
 
 // Override saveState to sync directly with Google Sheets (works both in Apps Script AND on GitHub Pages!)
+// CRITICAL SAFETY GUARD: Never allow pushing to Google Sheets before a verified cloud pull succeeds!
 const originalLocalSaveState = saveState;
 saveState = function (isBootOrReadOnly = false) {
-  originalLocalSaveState();
-
   if (isBootOrReadOnly) {
+    originalLocalSaveState();
     return;
   }
 
+  if (!hasLoadedFromCloud || lastKnownServerRevision === null) {
+    setSyncIndicator("error", "🔒 ממתין לחיבור לשיטס — השמירה נחסמה להגנה על הנתונים", "מנותק");
+    showToast("🔒 המערכת עדיין לא התחברה ל-Google Sheets — השמירה נחסמה כדי שלא יידרסו לידים. מנסה להתחבר…");
+    pullFromCloudNow(false);
+    return;
+  }
+
+  originalLocalSaveState();
   hasPendingLocalMutations = true;
   lastMutationTimestamp = Date.now();
-
-  if (!hasLoadedFromCloud) {
-    queuedPushAfterBoot = true;
-    setSyncIndicator("saving", "ממתין לסיום טעינה ושומר…", "ממתין…");
-    return;
-  }
-
   pushStateToCloudNow();
 };
 
 function buildSyncPayloadSnapshot() {
   return {
+    baseRevision: lastKnownServerRevision,
     stages: state.stages,
     rules: state.rules,
     leads: state.leads,
@@ -2154,6 +2156,15 @@ function buildSyncPayloadSnapshot() {
 }
 
 function pushStateToCloudNow() {
+  // Double-lock: NEVER push without a verified cloud revision
+  if (!hasLoadedFromCloud || lastKnownServerRevision === null) {
+    hasPendingLocalMutations = false;
+    needsAnotherPush = false;
+    clearSyncRetryTimer();
+    setSyncIndicator("error", "🔒 אין חיבור מאומת לשיטס · לחץ לרענון", "מנותק");
+    return;
+  }
+
   // Strict serialized queue: never send 2 concurrent POSTs that can overwrite each other out of order
   if (isSyncSaveInFlight) {
     needsAnotherPush = true;
@@ -2189,6 +2200,29 @@ function pushStateToCloudNow() {
     setSyncIndicator("saved", `סונכרן עם שיטס · ${t} ✓`, t || "מסונכרן");
   };
 
+  const handleServerSafetyReject = (res) => {
+    isSyncSaveInFlight = false;
+    hasPendingLocalMutations = false;
+    needsAnotherPush = false;
+    queuedPushAfterBoot = false;
+    syncRetryAttempts = 0;
+    clearSyncRetryTimer();
+
+    if (res && res.serverState) {
+      applyServerState(res.serverState, true);
+    } else {
+      pullFromCloudNow(true);
+    }
+
+    const t = formatSyncTimeNow();
+    setSyncIndicator("saved", `רוענן מהענן · ${t} ✓`, t || "רוענן");
+    if (res && res.blockedBulkDrop) {
+      showToast("🛡️ הגנה פעלה: " + (res.error || "נחסמה דריסה חריגה והלידים נשמרו! הנתונים רועננו מהענן."));
+    } else {
+      showToast("🛡️ זוהה עדכון חדש ממכשיר אחר — הנתונים רועננו אוטומטית מהענן כדי למנוע דריסה. בצע את הפעולה שוב.");
+    }
+  };
+
   const handleSaveFailure = (err) => {
     isSyncSaveInFlight = false;
     hasPendingLocalMutations = true;
@@ -2203,6 +2237,10 @@ function pushStateToCloudNow() {
   if (isRunningInGoogleAppsScript) {
     google.script.run
       .withSuccessHandler((res) => {
+        if (res && (res.conflict || res.blockedBulkDrop)) {
+          handleServerSafetyReject(res);
+          return;
+        }
         if (res && res.ok === false) {
           handleSaveFailure(res.error || "Server returned ok:false");
           return;
@@ -2219,7 +2257,7 @@ function pushStateToCloudNow() {
       headers: { "Content-Type": "text/plain;charset=utf-8" },
       body: bodyStr,
     };
-    // keepalive lets mobile Safari finish the save even if user switches apps right after tapping
+    // keepalive lets mobile Safari finish small saves even if user switches apps right after tapping
     if (bodyStr.length < 60000) {
       fetchOpts.keepalive = true;
     }
@@ -2230,6 +2268,10 @@ function pushStateToCloudNow() {
         return r.json();
       })
       .then((data) => {
+        if (data && (data.conflict || data.blockedBulkDrop)) {
+          handleServerSafetyReject(data);
+          return;
+        }
         if (!data || data.ok !== true) {
           throw new Error((data && data.error) || "Sync rejected by server");
         }
@@ -2267,24 +2309,16 @@ function applyServerState(serverState, forceApply = false) {
   if (!serverState) return;
 
   const isFirstBoot = !hasLoadedFromCloud;
-  const serverRev = typeof serverState.syncRevision === "number" ? serverState.syncRevision : null;
+  const serverRev = typeof serverState.syncRevision === "number" ? serverState.syncRevision : 0;
   hasLoadedFromCloud = true;
-
-  // If user mutated locally while initial boot fetch was in flight, push those mutations instead of overwriting them
-  if (isFirstBoot && (queuedPushAfterBoot || hasPendingLocalMutations)) {
-    queuedPushAfterBoot = false;
-    pushStateToCloudNow();
-    return;
-  }
+  queuedPushAfterBoot = false;
 
   // Skip unnecessary DOM teardown on background polls if server revision has not changed
-  if (!isFirstBoot && !forceApply && serverRev !== null && lastKnownServerRevision !== null && serverRev === lastKnownServerRevision) {
+  if (!isFirstBoot && !forceApply && lastKnownServerRevision !== null && serverRev === lastKnownServerRevision) {
     return;
   }
 
-  if (serverRev !== null) {
-    lastKnownServerRevision = serverRev;
-  }
+  lastKnownServerRevision = serverRev;
 
   if (Array.isArray(serverState.stages) && serverState.stages.length > 0) state.stages = serverState.stages;
   if (Array.isArray(serverState.rules)) state.rules = serverState.rules;
@@ -2539,8 +2573,8 @@ function isUserBusyEditingOrDragging() {
 }
 
 function pullFromCloudNow(isManualClick = false) {
-  // If user clicks sync badge while local changes are pending/failed, push them immediately instead of ignoring the click!
-  if (isManualClick && hasPendingLocalMutations) {
+  // If user clicks sync badge while local changes are pending/failed (AND cloud was already loaded), push them immediately
+  if (isManualClick && hasPendingLocalMutations && hasLoadedFromCloud && lastKnownServerRevision !== null) {
     if (!isSyncSaveInFlight) {
       showToast("⏳ משדר שינויים מקומיים ל-Google Sheets…");
       pushStateToCloudNow();
@@ -2560,20 +2594,12 @@ function pullFromCloudNow(isManualClick = false) {
   const handlePullSuccess = (serverState) => {
     isSyncPullInFlight = false;
 
-    // Never deadlock on boot if user edited while initial pull was running
-    if (!hasLoadedFromCloud && (hasPendingLocalMutations || queuedPushAfterBoot)) {
-      hasLoadedFromCloud = true;
-      queuedPushAfterBoot = false;
-      pushStateToCloudNow();
+    // Abort applying background pull if user started a local edit while pull was in flight (only after boot)
+    if (hasLoadedFromCloud && !isManualClick && (hasPendingLocalMutations || isSyncSaveInFlight || lastMutationTimestamp > pullStartedAt)) {
       return;
     }
 
-    // Abort applying background pull if user started a local edit while pull was in flight
-    if (!isManualClick && (hasPendingLocalMutations || isSyncSaveInFlight || lastMutationTimestamp > pullStartedAt)) {
-      return;
-    }
-
-    if (serverState && serverState.ok !== false) {
+    if (serverState && serverState.ok !== false && Array.isArray(serverState.leads)) {
       applyServerState(serverState, isManualClick);
       const t = formatSyncTimeNow();
       setSyncIndicator("saved", `סונכרן עם שיטס · ${t} ✓`, t || "מסונכרן");
@@ -2586,16 +2612,11 @@ function pullFromCloudNow(isManualClick = false) {
   const handlePullFailure = (err) => {
     isSyncPullInFlight = false;
     console.warn("Could not pull from Google Sheets:", err);
-    if (!hasLoadedFromCloud) {
-      hasLoadedFromCloud = true;
-      if (queuedPushAfterBoot || hasPendingLocalMutations) {
-        queuedPushAfterBoot = false;
-        pushStateToCloudNow();
-      }
-    }
-    setSyncIndicator("error", "אין חיבור לשיטס · לחץ לרענון", "מנותק");
+    // CRITICAL SAFETY: NEVER set hasLoadedFromCloud = true on error/403/network failure!
+    // Keep saves locked until a real cloud state is loaded so stale localStorage can NEVER overwrite Google Sheets.
+    setSyncIndicator("error", "🔒 אין חיבור לשיטס (קריאה בלבד) · לחץ לרענון", "מנותק");
     if (isManualClick) {
-      showToast("⚠️ לא ניתן לטעון מ-Google Sheets: " + (err && err.message ? err.message : err));
+      showToast("⚠️ לא ניתן להתחבר ל-Google Sheets (השמירה נעולה להגנה על הנתונים): " + (err && err.message ? err.message : err));
     }
   };
 
@@ -2617,7 +2638,6 @@ function pullFromCloudNow(isManualClick = false) {
       .catch(handlePullFailure);
   } else {
     isSyncPullInFlight = false;
-    hasLoadedFromCloud = true;
   }
 }
 
@@ -2625,21 +2645,10 @@ document.addEventListener("DOMContentLoaded", () => {
   // 1. Initial pull on boot
   pullFromCloudNow(false);
 
-  // Safety fallback: never leave hasLoadedFromCloud stuck false if boot fetch hangs
-  setTimeout(() => {
-    if (!hasLoadedFromCloud) {
-      hasLoadedFromCloud = true;
-      if (queuedPushAfterBoot || hasPendingLocalMutations) {
-        queuedPushAfterBoot = false;
-        pushStateToCloudNow();
-      }
-    }
-  }, 8000);
-
-  // 2. Auto-refresh every 15 seconds when tab/app is visible (and retry any unsynced push)
+  // 2. Auto-refresh every 15 seconds when tab/app is visible (and retry any unsynced push if cloud-connected)
   setInterval(() => {
     if (document.visibilityState === "visible") {
-      if (hasPendingLocalMutations && !isSyncSaveInFlight) {
+      if (hasLoadedFromCloud && lastKnownServerRevision !== null && hasPendingLocalMutations && !isSyncSaveInFlight) {
         pushStateToCloudNow();
       } else {
         pullFromCloudNow(false);

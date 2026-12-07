@@ -56,6 +56,7 @@ function getSavedSaleOptions_() {
 }
 
 const SYNC_REV_PROP_KEY = "BY_CRM_SYNC_REVISION";
+const LAST_BACKUP_DATE_PROP_KEY = "BY_CRM_LAST_BACKUP_DATE";
 
 function getSyncRevision_() {
   try {
@@ -81,6 +82,7 @@ const SHEET_NAMES = {
   RULES: "Rules",
   USERS: "AllowedUsers",
   ARCHIVE: "DeletedArchive",
+  BACKUP: "Leads_AutoBackup",
 };
 
 const TASK_TYPE_LABELS = {
@@ -261,10 +263,7 @@ function apiVerifyLogin(emailInput, passInput) {
 // 2. Client-Callable API Functions (google.script.run)
 // ============================================================================
 
-function apiGetInitialState() {
-  ensureDatabaseInitialized_();
-  runTimeBasedAutomationsEngine_();
-
+function buildFullStatePayload_() {
   return {
     ok: true,
     syncRevision: getSyncRevision_(),
@@ -280,11 +279,100 @@ function apiGetInitialState() {
   };
 }
 
+function ensureDailyLeadsBackup_(forceBackup) {
+  try {
+    const todayKey = getOffsetDateKey_(0);
+    const props = PropertiesService.getDocumentProperties();
+    const lastBackupDate = props.getProperty(LAST_BACKUP_DATE_PROP_KEY) || "";
+    if (!forceBackup && lastBackupDate === todayKey) return;
+
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const leadsSheet = ss.getSheetByName(SHEET_NAMES.LEADS);
+    if (!leadsSheet || leadsSheet.getLastRow() <= 1) return;
+
+    let backupSheet = ss.getSheetByName(SHEET_NAMES.BACKUP);
+    if (!backupSheet) {
+      backupSheet = ss.insertSheet(SHEET_NAMES.BACKUP);
+    }
+
+    const range = leadsSheet.getDataRange();
+    const vals = range.getValues();
+    if (!vals || vals.length <= 1) return;
+
+    backupSheet.clearContents();
+    backupSheet.getRange(1, 1, vals.length, vals[0].length).setNumberFormat("@");
+    backupSheet.getRange(1, 1, vals.length, vals[0].length).setValues(vals);
+    backupSheet.getRange(1, 1, 1, vals[0].length).setFontWeight("bold").setBackground("#fef3c7");
+    backupSheet.setFrozenRows(1);
+
+    props.setProperty(LAST_BACKUP_DATE_PROP_KEY, todayKey);
+  } catch (e) {
+    // Non-fatal backup error should never block sync
+  }
+}
+
+function apiGetInitialState() {
+  ensureDatabaseInitialized_();
+  runTimeBasedAutomationsEngine_();
+  return buildFullStatePayload_();
+}
+
 function apiSyncState(payload) {
   const lock = LockService.getScriptLock();
   lock.waitLock(15000);
 
   try {
+    const currentRev = getSyncRevision_();
+    const clientBaseRev =
+      payload && payload.baseRevision !== undefined && payload.baseRevision !== null
+        ? Number(payload.baseRevision)
+        : NaN;
+
+    // GUARD 1: Strict Optimistic Concurrency — reject stale devices or outdated cached clients
+    if (!Number.isFinite(clientBaseRev) || clientBaseRev !== currentRev) {
+      return {
+        ok: false,
+        conflict: true,
+        error: `זוהה עדכון חדש יותר בשרת (גרסת שרת ${currentRev} לעומת מכשיר ${Number.isFinite(clientBaseRev) ? clientBaseRev : "ישן"})`,
+        syncRevision: currentRev,
+        serverState: buildFullStatePayload_(),
+      };
+    }
+
+    // GUARD 2: Bulk-Drop Emergency Brake — never allow accidental mass overwrite of Leads or empty Stages
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    if (Array.isArray(payload.stages) && payload.stages.length === 0) {
+      return {
+        ok: false,
+        blockedBulkDrop: true,
+        error: "נחסמה שמירה של רשימת עמודות ריקה.",
+        syncRevision: currentRev,
+        serverState: buildFullStatePayload_(),
+      };
+    }
+
+    if (Array.isArray(payload.leads)) {
+      const leadsSheet = ss.getSheetByName(SHEET_NAMES.LEADS);
+      const existingLeadsCount = leadsSheet ? Math.max(0, leadsSheet.getLastRow() - 1) : 0;
+      const incomingLeadsCount = payload.leads.length;
+      const isSuspiciousDrop =
+        (existingLeadsCount >= 5 && incomingLeadsCount < existingLeadsCount - 2) ||
+        (existingLeadsCount > 0 && incomingLeadsCount === 0);
+
+      if (isSuspiciousDrop && !payload.allowBulkDelete) {
+        return {
+          ok: false,
+          blockedBulkDrop: true,
+          error: `נחסמה מחיקה המונית חריגה (${existingLeadsCount} -> ${incomingLeadsCount} לידים). כל הלידים נשמרו ללא שינוי.`,
+          syncRevision: currentRev,
+          serverState: buildFullStatePayload_(),
+        };
+      }
+    }
+
+    // GUARD 3: Daily automatic snapshot of Leads before writing
+    ensureDailyLeadsBackup_(false);
+
     if (payload.stages) {
       writeSheetObjects_(SHEET_NAMES.STAGES, ["id", "name", "color", "showInBoard", "isTerminal", "isSystem"], payload.stages);
     }
@@ -334,7 +422,9 @@ function apiResetDemoData() {
   const lock = LockService.getScriptLock();
   lock.waitLock(15000);
   try {
+    ensureDailyLeadsBackup_(true);
     seedDefaultData_(true);
+    bumpSyncRevision_();
     return apiGetInitialState();
   } finally {
     lock.releaseLock();
@@ -782,6 +872,7 @@ function escapeHtml_(str) {
 
 function sendDailyOpenTasksEmail() {
   ensureDatabaseInitialized_();
+  ensureDailyLeadsBackup_(true);
   runTimeBasedAutomationsEngine_();
 
   const tasks = readSheetObjects_(SHEET_NAMES.TASKS);
