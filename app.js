@@ -1214,6 +1214,17 @@ function renderLeadCardHtml(lead) {
       ${lead.meta ? `<div class="lead-meta">${escapeHtml(lead.meta)}</div>` : ""}
 
       ${
+        (() => {
+          const saleInfo = getLeadSalePackageInfo(lead);
+          if (!saleInfo) return "";
+          return `<div class="sale-package-banner" title="${escapeHtml(saleInfo.extraNote ? saleInfo.label + " — " + saleInfo.extraNote : saleInfo.label)}">
+            <span>🎉</span>
+            <span><strong>מנוי:</strong> ${escapeHtml(saleInfo.label)}${saleInfo.extraNote ? ` <span style="font-weight: 500; opacity: 0.9;">· ${escapeHtml(saleInfo.extraNote)}</span>` : ""}</span>
+          </div>`;
+        })()
+      }
+
+      ${
         lead.lostReason
           ? `<div class="lost-reason-banner"><span>❌</span><span>סיבה: ${escapeHtml(lead.lostReason)}</span></div>`
           : ""
@@ -1269,15 +1280,20 @@ function renderListView() {
       const enteredAt = lead.stageEnteredAt || lead.createdAt || now;
       const pfClass = getPlatformBadgeClass(lead.platform);
 
-      let autoCell = `<span style="color: var(--faint);">—</span>`;
+      const saleInfo = getLeadSalePackageInfo(lead);
+      const cellParts = [];
+      if (saleInfo) {
+        cellParts.push(`<span class="sale-inline-pill">🎉 ${escapeHtml(saleInfo.label)}</span>`);
+      }
       if (lead.lostReason) {
-        autoCell = `<span style="color: var(--red-ink); font-weight: 600;">❌ ${escapeHtml(lead.lostReason)}</span>`;
+        cellParts.push(`<span style="color: var(--red-ink); font-weight: 600;">❌ ${escapeHtml(lead.lostReason)}</span>`);
       } else if (rule && ruleTarget) {
         const rem = Math.max(0, getRuleDurationMs(rule) - (now - enteredAt));
-        autoCell = `<span style="color: #5b21b6; font-weight: 700;">⚡ ל"${escapeHtml(ruleTarget.name)}" בעוד ${formatDurationShort(rem)}</span>`;
+        cellParts.push(`<span style="color: #5b21b6; font-weight: 700;">⚡ ל"${escapeHtml(ruleTarget.name)}" בעוד ${formatDurationShort(rem)}</span>`);
       } else if (lead.lastAutoMovedInfo) {
-        autoCell = `<span style="color: var(--green-ink); font-weight: 600;">✅ ${escapeHtml(lead.lastAutoMovedInfo)}</span>`;
+        cellParts.push(`<span style="color: var(--green-ink); font-weight: 600;">✅ ${escapeHtml(lead.lastAutoMovedInfo)}</span>`);
       }
+      const autoCell = cellParts.length > 0 ? `<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 6px;">${cellParts.join("")}</div>` : `<span style="color: var(--faint);">—</span>`;
 
       const stageOptions = state.stages
         .map((s) => `<option value="${s.id}" ${s.id === lead.stageId ? "selected" : ""}>${escapeHtml(s.name)}</option>`)
@@ -1895,6 +1911,7 @@ function renderDrawerContent(leadId) {
       <a class="btn secondary sm" href="tel:${escapeHtml(lead.phone)}">📞 חייג</a>
       ${lead.email ? `<a class="btn secondary sm" href="mailto:${escapeHtml(lead.email)}">✉️ מייל</a>` : ""}
       <button class="btn secondary sm" type="button" onclick="toggleDrawerEditLeadForm()">✏️ עריכת פרטים</button>
+      <button class="btn secondary sm" type="button" onclick="openSaleOptionModal('${lead.id}', '${lead.stageId}', 'עדכון מנוי', true)">🎉 סוג מנוי</button>
       <button class="btn danger sm" type="button" onclick="deleteLead('${lead.id}')">🗑️ מחק ליד</button>
     </div>
 
@@ -1932,6 +1949,20 @@ function renderDrawerContent(leadId) {
         <button class="btn sm" type="submit">שמור שינויים</button>
       </div>
     </form>
+
+    ${
+      (() => {
+        const saleInfo = getLeadSalePackageInfo(lead);
+        if (!saleInfo) return "";
+        return `<div class="sale-package-banner" style="padding: 10px 12px; font-size: 13px; margin-top: 0; justify-content: space-between; align-items: center;">
+          <div style="display: flex; align-items: flex-start; gap: 6px;">
+            <span>🎉</span>
+            <span><strong>סוג מנוי:</strong> ${escapeHtml(saleInfo.label)}${saleInfo.extraNote ? ` — <span style="font-weight: 500;">${escapeHtml(saleInfo.extraNote)}</span>` : ""}</span>
+          </div>
+          <button class="btn secondary sm" style="height: 26px; padding: 0 9px; font-size: 11.5px; flex-shrink: 0;" type="button" onclick="openSaleOptionModal('${lead.id}', '${lead.stageId}', 'עדכון מנוי', true)">✏️ שנה</button>
+        </div>`;
+      })()
+    }
 
     ${
       lead.lostReason
@@ -2004,6 +2035,14 @@ function renderDrawerContent(leadId) {
       <dd>${escapeHtml(lead.meta || "—")}</dd>
       <dt>זמן בעמודה</dt>
       <dd>${formatRelativeAge(enteredAt)}</dd>
+      ${
+        (() => {
+          const saleInfo = getLeadSalePackageInfo(lead);
+          return saleInfo
+            ? `<dt style="color: var(--green-ink);">סוג מנוי</dt><dd style="color: var(--green-ink); font-weight: 700;">🎉 ${escapeHtml(saleInfo.label)}</dd>`
+            : "";
+        })()
+      }
       ${
         lead.lostReason
           ? `<dt style="color: var(--red-ink);">סיבת אי-סגירה</dt><dd style="color: var(--red-ink);">${escapeHtml(lead.lostReason)}</dd>`
@@ -3384,12 +3423,14 @@ function exportLeadsToExcel() {
 
   const rows = (state.leads || []).map((lead) => {
     const stage = getStageById(lead.stageId);
+    const saleInfo = getLeadSalePackageInfo(lead);
     const notesSummary = (lead.notes || []).map((n) => n.text).join(" | ");
     return {
       "שם מלא": lead.name || "",
       "טלפון": lead.phone || "",
       "אימייל": lead.email || "",
       "שלב בפייפליין": stage ? stage.name : "",
+      "סוג מנוי": saleInfo ? saleInfo.label : "",
       "סיבת אי-סגירה": lead.lostReason || "",
       "פלטפורמה": lead.platform || "",
       "קמפיין / פרטים": lead.meta || "",
@@ -3924,16 +3965,66 @@ function getSaleOptionsList() {
   return [...DEFAULT_SALE_OPTIONS];
 }
 
-function openSaleOptionModal(leadId, targetStageId, sourceLabel) {
+function getLeadSalePackageInfo(lead) {
+  if (!lead || !Array.isArray(lead.notes) || lead.notes.length === 0) return null;
+
+  // Pass 1: Explicit sale / subscription note (newest first)
+  for (const n of lead.notes) {
+    const text = String((n && n.text) || "").trim();
+    if (!text) continue;
+    const m = text.match(/^(?:🎉\s*)?(?:נסגרה מכירה|עודכן סוג מנוי|סוג מנוי)\s*:\s*(.+)$/);
+    if (m && m[1]) {
+      let body = m[1].trim();
+      // Strip trailing source tag like "(גרירה בלוח)" / "(בחירה מהכרטיס)" / "(חלונית פרטי ליד)"
+      body = body.replace(/\s*\((?:גרירה בלוח|בחירה מהכרטיס|חלונית פרטי ליד|תצוגת רשימה|ידני|עדכון מנוי)\)\s*$/, "").trim();
+      if (!body) continue;
+      const parts = body.split(/\s+—\s+/);
+      return {
+        label: parts[0].trim(),
+        extraNote: parts.slice(1).join(" — ").trim(),
+      };
+    }
+  }
+
+  // Pass 2: Fallback match against configured sale options inside manual/imported notes
+  const optionsSorted = [...getSaleOptionsList()]
+    .map((o) => String(o || "").trim())
+    .filter(Boolean)
+    .sort((a, b) => b.length - a.length);
+
+  for (const n of lead.notes) {
+    const text = String((n && n.text) || "").trim();
+    if (!text) continue;
+    // Skip system stage-move logs to avoid false positives (e.g. stage named "מנוי קיים")
+    if (text.startsWith('שלב שונה מ"') || text.startsWith("⚡ אוטומציה")) continue;
+    const lower = text.toLowerCase();
+    for (const opt of optionsSorted) {
+      if (lower.includes(opt.toLowerCase())) {
+        return { label: opt, extraNote: "" };
+      }
+    }
+  }
+
+  return null;
+}
+
+function openSaleOptionModal(leadId, targetStageId, sourceLabel, updateOnly = false) {
   const lead = getLeadById(leadId);
   if (!lead) return;
 
-  pendingSaleMove = { leadId, targetStageId, sourceLabel };
-  selectedSaleOptionText = "";
+  pendingSaleMove = { leadId, targetStageId, sourceLabel, updateOnly: Boolean(updateOnly) };
+  const existingSale = getLeadSalePackageInfo(lead);
+  const currentOptions = getSaleOptionsList();
+  selectedSaleOptionText =
+    updateOnly && existingSale && currentOptions.includes(existingSale.label)
+      ? existingSale.label
+      : "";
 
   const subtitle = document.getElementById("saleOptionLeadSubtitle");
   if (subtitle) {
-    subtitle.innerHTML = `העברת הליד <strong>"${escapeHtml(lead.name)}"</strong> לשלב <strong>"מכירה"</strong> מחייבת בחירת חבילה. הבחירה תתווסף להערות הליד מבלי לדרוס הערות קודמות.`;
+    subtitle.innerHTML = updateOnly
+      ? `בחר סוג מנוי / חבילה עבור <strong>"${escapeHtml(lead.name)}"</strong>. הבחירה תתווסף להערות הליד מבלי לדרוס הערות קודמות ותוצג על כרטיס הליד.`
+      : `העברת הליד <strong>"${escapeHtml(lead.name)}"</strong> לשלב <strong>"מכירה"</strong> מחייבת בחירת חבילה. הבחירה תתווסף להערות הליד מבלי לדרוס הערות קודמות.`;
   }
 
   const extraInput = document.getElementById("saleExtraNoteInput");
@@ -3946,7 +4037,7 @@ function openSaleOptionModal(leadId, targetStageId, sourceLabel) {
   if (editor) editor.style.display = "none";
 
   const confirmBtn = document.getElementById("confirmSaleOptionBtn");
-  if (confirmBtn) confirmBtn.disabled = true;
+  if (confirmBtn) confirmBtn.disabled = !selectedSaleOptionText;
 
   renderSaleOptionQuickChips();
   renderSaleOptionsEditors();
@@ -3998,10 +4089,29 @@ function confirmSaleOptionModal(event) {
   if (modal) modal.classList.remove("open");
 
   if (move) {
-    moveLeadToStage(move.leadId, move.targetStageId, move.sourceLabel, {
-      saleOption: chosenOption,
-      saleExtraNote: extraNote,
-    });
+    if (move.updateOnly) {
+      const lead = getLeadById(move.leadId);
+      if (lead) {
+        lead.notes = Array.isArray(lead.notes) ? lead.notes : [];
+        const extraPart = extraNote ? ` — ${extraNote}` : "";
+        lead.notes.unshift({
+          text: `🎉 עודכן סוג מנוי: ${chosenOption}${extraPart}`,
+          date: new Date().toLocaleTimeString("he-IL", { hour: "2-digit", minute: "2-digit" }),
+          author: "בית היוגה",
+        });
+        saveState();
+        renderAll();
+        if (activeDrawerLeadId === lead.id) {
+          renderDrawerContent(lead.id);
+        }
+        showToast(`🎉 סוג המנוי של "${lead.name}" עודכן ל"${chosenOption}" (נשמר בהערות)`);
+      }
+    } else {
+      moveLeadToStage(move.leadId, move.targetStageId, move.sourceLabel, {
+        saleOption: chosenOption,
+        saleExtraNote: extraNote,
+      });
+    }
   }
 }
 

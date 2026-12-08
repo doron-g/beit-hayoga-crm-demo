@@ -2336,6 +2336,35 @@ button, a, [role="button"], .nav-item, .view-tab, .tasks-tab, .act-check, .kanba
   box-shadow: 0 0 0 2px rgba(22, 179, 100, 0.18);
 }
 
+.sale-package-banner {
+  margin-top: 7px;
+  padding: 5px 9px;
+  border-radius: 8px;
+  background: var(--green-soft);
+  border: 1px solid var(--green-border);
+  color: var(--green-ink);
+  font-size: 12px;
+  font-weight: 600;
+  display: flex;
+  align-items: flex-start;
+  gap: 5px;
+  line-height: 1.4;
+}
+
+.sale-inline-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--green-soft);
+  border: 1px solid var(--green-border);
+  color: var(--green-ink);
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
 @media (max-width: 768px) {
   .kanban-scroll-bar {
     display: none;
