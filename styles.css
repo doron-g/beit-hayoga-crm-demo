@@ -2408,7 +2408,8 @@ button, a, [role="button"], .nav-item, .view-tab, .tasks-tab, .act-check, .kanba
     flex-shrink: 0;
   }
 
-  #pageToday.app-content {
+  #pageToday.app-content,
+  #pageSubscriptions.app-content {
     flex: 1 1 auto;
     min-height: 0;
     overflow-y: auto;
@@ -2626,4 +2627,162 @@ button, a, [role="button"], .nav-item, .view-tab, .tasks-tab, .act-check, .kanba
   font-size: 14px;
   font-weight: 700;
   line-height: 1.5;
+}
+
+/* ============================================================================
+   Subscriptions Report Page ("📊 דוח מנויים")
+   ============================================================================ */
+
+.subs-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.subs-kpi-card {
+  background: var(--surface);
+  border: 1.5px solid var(--border);
+  border-radius: 12px;
+  padding: 11px 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  text-align: right;
+  cursor: pointer;
+  touch-action: manipulation;
+  box-shadow: var(--shadow-xs);
+  transition: transform 150ms ease-out, border-color 160ms ease-out, background-color 160ms ease-out;
+}
+
+.subs-kpi-card:active {
+  transform: scale(0.97);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .subs-kpi-card:hover {
+    border-color: var(--green-border);
+    background: var(--green-soft);
+  }
+}
+
+.subs-kpi-card.active {
+  border-color: var(--green);
+  background: var(--green-soft);
+  box-shadow: 0 0 0 2px rgba(22, 179, 100, 0.14);
+}
+
+.subs-kpi-card.kpi-unspecified.active {
+  border-color: var(--amber);
+  background: var(--amber-soft);
+  box-shadow: 0 0 0 2px rgba(245, 166, 35, 0.16);
+}
+
+.subs-kpi-label {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.subs-kpi-value {
+  font-size: 22px;
+  font-weight: 800;
+  color: var(--text);
+  line-height: 1.15;
+}
+
+.subs-kpi-card.active .subs-kpi-value {
+  color: var(--green-ink);
+}
+
+.subs-kpi-card.kpi-unspecified.active .subs-kpi-value {
+  color: var(--amber-ink);
+}
+
+.subs-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.subs-date-range {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.subs-table-wrap {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow-x: auto;
+  box-shadow: var(--shadow-xs);
+}
+
+.subs-unspecified-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--amber-soft);
+  border: 1px solid var(--amber-border);
+  color: var(--amber-ink);
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.subs-mobile-cards {
+  display: none;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.subs-mobile-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 12px 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  box-shadow: var(--shadow-xs);
+  cursor: pointer;
+  transition: transform 150ms ease-out, border-color 160ms ease-out;
+}
+
+.subs-mobile-card:active {
+  transform: scale(0.985);
+}
+
+@media (max-width: 768px) {
+  .subs-kpi-grid {
+    grid-template-columns: repeat(2, 1fr);
+    gap: 8px;
+  }
+
+  .subs-toolbar > .crm-search,
+  .subs-toolbar > select,
+  .subs-toolbar > .subs-date-range,
+  .subs-toolbar > .btn {
+    width: 100%;
+    min-width: 0 !important;
+  }
+
+  .subs-date-range input[type="date"] {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .subs-table-wrap {
+    display: none;
+  }
+
+  .subs-mobile-cards {
+    display: flex;
+  }
 }

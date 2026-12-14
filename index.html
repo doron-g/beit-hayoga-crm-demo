@@ -11,7 +11,7 @@
   <title>בית היוגה · מערכת ניהול לידים ומשימות (CRM)</title>
   <link rel="icon" type="image/png" href="apple-touch-icon.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="https://doron-g.github.io/beit-hayoga-crm-demo/apple-touch-icon.png" />
-  <link rel="stylesheet" href="styles.css?v=20261214a" />
+  <link rel="stylesheet" href="styles.css?v=20261214b" />
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 </head>
 <body>
@@ -79,6 +79,10 @@
         <button id="navTasks" class="nav-item" type="button" onclick="switchPage('today')">
           <span>📋 המשימות שלי</span>
           <span id="sidebarOpenTasksBadge" style="margin-inline-start: auto; background: rgba(245,179,1,0.2); color: #fde68a; font-size: 11px; padding: 1px 7px; border-radius: 99px; font-weight: 700;">0</span>
+        </button>
+        <button id="navSubscriptions" class="nav-item" type="button" onclick="switchPage('subscriptions')">
+          <span>📊 דוח מנויים</span>
+          <span id="sidebarSubsCountBadge" style="margin-inline-start: auto; background: rgba(22,179,100,0.22); color: #a6f4c5; font-size: 11px; padding: 1px 7px; border-radius: 99px; font-weight: 700;">0</span>
         </button>
         <button class="nav-item" type="button" onclick="openStatusesModal()">➕ ניהול סטטוסים ועמודות</button>
         <button class="nav-item" type="button" onclick="openAutomationsModal()">⚡ אוטומציות מעבר עמודות</button>
@@ -323,6 +327,56 @@
 
         <!-- Tasks Table or Empty State -->
         <div id="tasksContentArea"></div>
+      </main>
+
+      <!-- ==================================================================
+           PAGE 3: SUBSCRIPTIONS REPORT ("📊 דוח מנויים")
+           ================================================================== -->
+      <main id="pageSubscriptions" class="app-content" style="display: none;">
+        <!-- KPI Summary Breakdown Cards (Clickable Filters) -->
+        <div id="subsKpiStrip" class="subs-kpi-grid"></div>
+
+        <!-- Filters & Export Toolbar -->
+        <div class="subs-toolbar">
+          <div class="crm-search" style="min-width: 200px;">
+            <input
+              id="subsSearchInput"
+              class="input-control"
+              type="search"
+              placeholder="חיפוש לפי שם או טלפון…"
+              oninput="renderSubscriptionsPage()"
+            />
+          </div>
+
+          <select id="subsTypeFilter" class="input-control" style="width: auto; min-width: 170px;" onchange="renderSubscriptionsPage()">
+            <option value="ALL">כל סוגי המנויים</option>
+          </select>
+
+          <div class="subs-date-range">
+            <label style="font-size: 12px; color: var(--muted); white-space: nowrap;">מתאריך:</label>
+            <input id="subsDateFrom" type="date" class="input-control" style="height: 36px; width: auto;" dir="ltr" onchange="renderSubscriptionsPage()" />
+            <label style="font-size: 12px; color: var(--muted); white-space: nowrap;">עד:</label>
+            <input id="subsDateTo" type="date" class="input-control" style="height: 36px; width: auto;" dir="ltr" onchange="renderSubscriptionsPage()" />
+            <button id="subsClearDatesBtn" class="btn secondary sm" type="button" style="display: none; height: 34px;" onclick="clearSubsDateRange()" title="נקה טווח תאריכים">✕</button>
+          </div>
+
+          <select id="subsSortSelect" class="input-control" style="width: auto; min-width: 165px;" onchange="renderSubscriptionsPage()">
+            <option value="newest" selected>מיון: תאריך עדכון (חדש ← ישן)</option>
+            <option value="oldest">מיון: תאריך עדכון (ישן ← חדש)</option>
+            <option value="name">מיון: לפי שם (א-ת)</option>
+          </select>
+
+          <div class="crm-toolbar-spacer"></div>
+
+          <span id="subsSummaryCount" class="toolbar-count">0 מנויים</span>
+
+          <button class="btn secondary" type="button" onclick="exportSubscriptionsReportToExcel()">
+            ⬇️ ייצוא דוח מנויים לאקסל
+          </button>
+        </div>
+
+        <!-- Subscriptions Report Table (Desktop) & Cards (Mobile) -->
+        <div id="subsReportContent"></div>
       </main>
     </div>
   </div>
@@ -1010,6 +1064,6 @@
   <!-- Toast Container -->
   <div id="toastContainer" class="toast-container"></div>
 
-  <script src="app.js?v=20261214a"></script>
+  <script src="app.js?v=20261214b"></script>
 </body>
 </html>

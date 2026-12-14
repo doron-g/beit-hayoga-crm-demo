@@ -2422,7 +2422,8 @@ button, a, [role="button"], .nav-item, .view-tab, .tasks-tab, .act-check, .kanba
     flex-shrink: 0;
   }
 
-  #pageToday.app-content {
+  #pageToday.app-content,
+  #pageSubscriptions.app-content {
     flex: 1 1 auto;
     min-height: 0;
     overflow-y: auto;
@@ -2642,6 +2643,164 @@ button, a, [role="button"], .nav-item, .view-tab, .tasks-tab, .act-check, .kanba
   line-height: 1.5;
 }
 
+/* ============================================================================
+   Subscriptions Report Page ("📊 דוח מנויים")
+   ============================================================================ */
+
+.subs-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.subs-kpi-card {
+  background: var(--surface);
+  border: 1.5px solid var(--border);
+  border-radius: 12px;
+  padding: 11px 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  text-align: right;
+  cursor: pointer;
+  touch-action: manipulation;
+  box-shadow: var(--shadow-xs);
+  transition: transform 150ms ease-out, border-color 160ms ease-out, background-color 160ms ease-out;
+}
+
+.subs-kpi-card:active {
+  transform: scale(0.97);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .subs-kpi-card:hover {
+    border-color: var(--green-border);
+    background: var(--green-soft);
+  }
+}
+
+.subs-kpi-card.active {
+  border-color: var(--green);
+  background: var(--green-soft);
+  box-shadow: 0 0 0 2px rgba(22, 179, 100, 0.14);
+}
+
+.subs-kpi-card.kpi-unspecified.active {
+  border-color: var(--amber);
+  background: var(--amber-soft);
+  box-shadow: 0 0 0 2px rgba(245, 166, 35, 0.16);
+}
+
+.subs-kpi-label {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.subs-kpi-value {
+  font-size: 22px;
+  font-weight: 800;
+  color: var(--text);
+  line-height: 1.15;
+}
+
+.subs-kpi-card.active .subs-kpi-value {
+  color: var(--green-ink);
+}
+
+.subs-kpi-card.kpi-unspecified.active .subs-kpi-value {
+  color: var(--amber-ink);
+}
+
+.subs-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.subs-date-range {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.subs-table-wrap {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow-x: auto;
+  box-shadow: var(--shadow-xs);
+}
+
+.subs-unspecified-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--amber-soft);
+  border: 1px solid var(--amber-border);
+  color: var(--amber-ink);
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.subs-mobile-cards {
+  display: none;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.subs-mobile-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 12px 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  box-shadow: var(--shadow-xs);
+  cursor: pointer;
+  transition: transform 150ms ease-out, border-color 160ms ease-out;
+}
+
+.subs-mobile-card:active {
+  transform: scale(0.985);
+}
+
+@media (max-width: 768px) {
+  .subs-kpi-grid {
+    grid-template-columns: repeat(2, 1fr);
+    gap: 8px;
+  }
+
+  .subs-toolbar > .crm-search,
+  .subs-toolbar > select,
+  .subs-toolbar > .subs-date-range,
+  .subs-toolbar > .btn {
+    width: 100%;
+    min-width: 0 !important;
+  }
+
+  .subs-date-range input[type="date"] {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .subs-table-wrap {
+    display: none;
+  }
+
+  .subs-mobile-cards {
+    display: flex;
+  }
+}
+
 </style>
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 </head>
@@ -2710,6 +2869,10 @@ button, a, [role="button"], .nav-item, .view-tab, .tasks-tab, .act-check, .kanba
         <button id="navTasks" class="nav-item" type="button" onclick="switchPage('today')">
           <span>📋 המשימות שלי</span>
           <span id="sidebarOpenTasksBadge" style="margin-inline-start: auto; background: rgba(245,179,1,0.2); color: #fde68a; font-size: 11px; padding: 1px 7px; border-radius: 99px; font-weight: 700;">0</span>
+        </button>
+        <button id="navSubscriptions" class="nav-item" type="button" onclick="switchPage('subscriptions')">
+          <span>📊 דוח מנויים</span>
+          <span id="sidebarSubsCountBadge" style="margin-inline-start: auto; background: rgba(22,179,100,0.22); color: #a6f4c5; font-size: 11px; padding: 1px 7px; border-radius: 99px; font-weight: 700;">0</span>
         </button>
         <button class="nav-item" type="button" onclick="openStatusesModal()">➕ ניהול סטטוסים ועמודות</button>
         <button class="nav-item" type="button" onclick="openAutomationsModal()">⚡ אוטומציות מעבר עמודות</button>
@@ -2954,6 +3117,56 @@ button, a, [role="button"], .nav-item, .view-tab, .tasks-tab, .act-check, .kanba
 
         <!-- Tasks Table or Empty State -->
         <div id="tasksContentArea"></div>
+      </main>
+
+      <!-- ==================================================================
+           PAGE 3: SUBSCRIPTIONS REPORT ("📊 דוח מנויים")
+           ================================================================== -->
+      <main id="pageSubscriptions" class="app-content" style="display: none;">
+        <!-- KPI Summary Breakdown Cards (Clickable Filters) -->
+        <div id="subsKpiStrip" class="subs-kpi-grid"></div>
+
+        <!-- Filters & Export Toolbar -->
+        <div class="subs-toolbar">
+          <div class="crm-search" style="min-width: 200px;">
+            <input
+              id="subsSearchInput"
+              class="input-control"
+              type="search"
+              placeholder="חיפוש לפי שם או טלפון…"
+              oninput="renderSubscriptionsPage()"
+            />
+          </div>
+
+          <select id="subsTypeFilter" class="input-control" style="width: auto; min-width: 170px;" onchange="renderSubscriptionsPage()">
+            <option value="ALL">כל סוגי המנויים</option>
+          </select>
+
+          <div class="subs-date-range">
+            <label style="font-size: 12px; color: var(--muted); white-space: nowrap;">מתאריך:</label>
+            <input id="subsDateFrom" type="date" class="input-control" style="height: 36px; width: auto;" dir="ltr" onchange="renderSubscriptionsPage()" />
+            <label style="font-size: 12px; color: var(--muted); white-space: nowrap;">עד:</label>
+            <input id="subsDateTo" type="date" class="input-control" style="height: 36px; width: auto;" dir="ltr" onchange="renderSubscriptionsPage()" />
+            <button id="subsClearDatesBtn" class="btn secondary sm" type="button" style="display: none; height: 34px;" onclick="clearSubsDateRange()" title="נקה טווח תאריכים">✕</button>
+          </div>
+
+          <select id="subsSortSelect" class="input-control" style="width: auto; min-width: 165px;" onchange="renderSubscriptionsPage()">
+            <option value="newest" selected>מיון: תאריך עדכון (חדש ← ישן)</option>
+            <option value="oldest">מיון: תאריך עדכון (ישן ← חדש)</option>
+            <option value="name">מיון: לפי שם (א-ת)</option>
+          </select>
+
+          <div class="crm-toolbar-spacer"></div>
+
+          <span id="subsSummaryCount" class="toolbar-count">0 מנויים</span>
+
+          <button class="btn secondary" type="button" onclick="exportSubscriptionsReportToExcel()">
+            ⬇️ ייצוא דוח מנויים לאקסל
+          </button>
+        </div>
+
+        <!-- Subscriptions Report Table (Desktop) & Cards (Mobile) -->
+        <div id="subsReportContent"></div>
       </main>
     </div>
   </div>
@@ -4083,11 +4296,18 @@ function switchPage(pageName) {
   saveState(true);
 
   const isCrm = pageName === "crm";
+  const isToday = pageName === "today";
+  const isSubs = pageName === "subscriptions";
+
   document.getElementById("pageCrm").style.display = isCrm ? "flex" : "none";
-  document.getElementById("pageToday").style.display = isCrm ? "none" : "flex";
+  document.getElementById("pageToday").style.display = isToday ? "flex" : "none";
+  const pageSubs = document.getElementById("pageSubscriptions");
+  if (pageSubs) pageSubs.style.display = isSubs ? "flex" : "none";
 
   document.getElementById("navLeads").classList.toggle("active", isCrm);
-  document.getElementById("navTasks").classList.toggle("active", !isCrm);
+  document.getElementById("navTasks").classList.toggle("active", isToday);
+  const navSubs = document.getElementById("navSubscriptions");
+  if (navSubs) navSubs.classList.toggle("active", isSubs);
 
   const headerTitle = document.getElementById("pageHeaderTitle");
   const headerSub = document.getElementById("pageHeaderSubtitle");
@@ -4098,9 +4318,14 @@ function switchPage(pageName) {
     headerSub.textContent = "פייפליין המכירה של בית היוגה · תומך בהרחבת סטטוסים ומעבר עמודות אוטומטי מבוסס זמן";
     headerSwitchBtn.textContent = "📋 המשימות שלי";
     headerSwitchBtn.onclick = () => switchPage("today");
-  } else {
+  } else if (isToday) {
     headerTitle.textContent = "📋 המשימות שלי";
     headerSub.textContent = "כל המשימות והשיחות שמחכות לך בבית היוגה — לפי יום";
+    headerSwitchBtn.textContent = "🗂️ הלידים שלי";
+    headerSwitchBtn.onclick = () => switchPage("crm");
+  } else if (isSubs) {
+    headerTitle.textContent = "📊 דוח מנויים";
+    headerSub.textContent = "ריכוז כל המנויים והכרטיסיות בבית היוגה — שם, טלפון, סוג מנוי ותאריך עדכון";
     headerSwitchBtn.textContent = "🗂️ הלידים שלי";
     headerSwitchBtn.onclick = () => switchPage("crm");
   }
@@ -4251,7 +4476,8 @@ function moveLeadToStage(leadId, newStageId, sourceLabel = "ידני", extraOver
     // Prepends to existing notes without ever overwriting previous notes
     lead.notes.unshift({
       text: `🎉 נסגרה מכירה: ${cleanSale}${extraPart} (${sourceLabel})`,
-      date: new Date().toLocaleTimeString("he-IL", { hour: "2-digit", minute: "2-digit" }),
+      date: formatFullNoteDateNow(),
+      timestamp: Date.now(),
       author: "בית היוגה",
     });
   } else {
@@ -7871,6 +8097,48 @@ function getSaleOptionsList() {
   return [...DEFAULT_SALE_OPTIONS];
 }
 
+function formatFullNoteDateNow(dateObj = new Date()) {
+  const dd = String(dateObj.getDate()).padStart(2, "0");
+  const mm = String(dateObj.getMonth() + 1).padStart(2, "0");
+  const yyyy = dateObj.getFullYear();
+  const hh = String(dateObj.getHours()).padStart(2, "0");
+  const min = String(dateObj.getMinutes()).padStart(2, "0");
+  return `${dd}/${mm}/${yyyy} ${hh}:${min}`;
+}
+
+function resolveNoteTimestampMs(note, lead) {
+  if (note && typeof note.timestamp === "number" && Number.isFinite(note.timestamp) && note.timestamp > 0) {
+    return note.timestamp;
+  }
+  const rawDate = String((note && note.date) || "").trim();
+  // Match DD/MM/YYYY [HH:mm]
+  const dmy = rawDate.match(/^(\d{1,2})[./-](\d{1,2})[./-](\d{4})(?:[,\s]+(\d{1,2}):(\d{2}))?/);
+  if (dmy) {
+    const dt = new Date(
+      Number(dmy[3]),
+      Number(dmy[2]) - 1,
+      Number(dmy[1]),
+      dmy[4] ? Number(dmy[4]) : 12,
+      dmy[5] ? Number(dmy[5]) : 0
+    );
+    if (!isNaN(dt.getTime())) return dt.getTime();
+  }
+  // Match YYYY-MM-DD [HH:mm]
+  const ymd = rawDate.match(/^(\d{4})-(\d{2})-(\d{2})(?:[T\s]+(\d{1,2}):(\d{2}))?/);
+  if (ymd) {
+    const dt = new Date(
+      Number(ymd[1]),
+      Number(ymd[2]) - 1,
+      Number(ymd[3]),
+      ymd[4] ? Number(ymd[4]) : 12,
+      ymd[5] ? Number(ymd[5]) : 0
+    );
+    if (!isNaN(dt.getTime())) return dt.getTime();
+  }
+  // Fallback for legacy notes that stored only HH:mm without date -> use lead's stageEnteredAt / createdAt
+  return Number(lead && lead.stageEnteredAt) || Number(lead && lead.createdAt) || Date.now();
+}
+
 function getLeadSalePackageInfo(lead) {
   if (!lead || !Array.isArray(lead.notes) || lead.notes.length === 0) return null;
 
@@ -7888,6 +8156,8 @@ function getLeadSalePackageInfo(lead) {
       return {
         label: parts[0].trim(),
         extraNote: parts.slice(1).join(" — ").trim(),
+        updatedAtMs: resolveNoteTimestampMs(n, lead),
+        rawNoteDate: String((n && n.date) || "").trim(),
       };
     }
   }
@@ -7906,7 +8176,12 @@ function getLeadSalePackageInfo(lead) {
     const lower = text.toLowerCase();
     for (const opt of optionsSorted) {
       if (lower.includes(opt.toLowerCase())) {
-        return { label: opt, extraNote: "" };
+        return {
+          label: opt,
+          extraNote: "",
+          updatedAtMs: resolveNoteTimestampMs(n, lead),
+          rawNoteDate: String((n && n.date) || "").trim(),
+        };
       }
     }
   }
@@ -8002,7 +8277,8 @@ function confirmSaleOptionModal(event) {
         const extraPart = extraNote ? ` — ${extraNote}` : "";
         lead.notes.unshift({
           text: `🎉 עודכן סוג מנוי: ${chosenOption}${extraPart}`,
-          date: new Date().toLocaleTimeString("he-IL", { hour: "2-digit", minute: "2-digit" }),
+          date: formatFullNoteDateNow(),
+          timestamp: Date.now(),
           author: "בית היוגה",
         });
         saveState();
@@ -8533,6 +8809,386 @@ function mergeDuplicateGroup(normPhone) {
     },
   });
 }
+
+// ============================================================================
+// Subscriptions Report Screen ("📊 דוח מנויים")
+// Columns: שם, טלפון, סוג מנוי, תאריך עדכון (+ KPIs, filters & Excel export)
+// ============================================================================
+
+function isSubscriptionStage(stage) {
+  if (!stage) return false;
+  const id = String(stage.id || "").trim();
+  const name = String(stage.name || "").trim();
+  return (
+    id === "254" ||
+    id === "256" ||
+    name.includes("מכירה") ||
+    name.includes("מנוי") ||
+    name.includes("לאחר שבוע") ||
+    name.includes("3 חודשים")
+  );
+}
+
+function formatMsDateOnly(ms) {
+  if (!ms || !Number.isFinite(Number(ms))) return "—";
+  const d = new Date(Number(ms));
+  if (isNaN(d.getTime())) return "—";
+  const dd = String(d.getDate()).padStart(2, "0");
+  const mm = String(d.getMonth() + 1).padStart(2, "0");
+  const yyyy = d.getFullYear();
+  return `${dd}/${mm}/${yyyy}`;
+}
+
+function formatMsDateTime(ms) {
+  if (!ms || !Number.isFinite(Number(ms))) return "—";
+  const d = new Date(Number(ms));
+  if (isNaN(d.getTime())) return "—";
+  const dd = String(d.getDate()).padStart(2, "0");
+  const mm = String(d.getMonth() + 1).padStart(2, "0");
+  const yyyy = d.getFullYear();
+  const hh = String(d.getHours()).padStart(2, "0");
+  const min = String(d.getMinutes()).padStart(2, "0");
+  return `${dd}/${mm}/${yyyy} · ${hh}:${min}`;
+}
+
+function msToDateKey(ms) {
+  if (!ms || !Number.isFinite(Number(ms))) return "";
+  const d = new Date(Number(ms));
+  if (isNaN(d.getTime())) return "";
+  return toDateKey(d);
+}
+
+function getAllSubscriptionReportEntries() {
+  const entries = [];
+  (state.leads || []).forEach((lead) => {
+    const stage = getStageById(lead.stageId);
+    const saleInfo = getLeadSalePackageInfo(lead);
+    const inSubStage = isSubscriptionStage(stage);
+
+    if (!saleInfo && !inSubStage) return;
+
+    const updatedAtMs = saleInfo
+      ? saleInfo.updatedAtMs
+      : Number(lead.stageEnteredAt) || Number(lead.createdAt) || Date.now();
+
+    entries.push({
+      lead,
+      stage,
+      saleLabel: saleInfo ? saleInfo.label : "",
+      extraNote: saleInfo ? saleInfo.extraNote : "",
+      hasExplicitPlan: Boolean(saleInfo),
+      updatedAtMs,
+      updatedDateKey: msToDateKey(updatedAtMs),
+      updatedDateOnly: formatMsDateOnly(updatedAtMs),
+      updatedDateTime: formatMsDateTime(updatedAtMs),
+    });
+  });
+  return entries;
+}
+
+function getFilteredSubscriptionReportEntries() {
+  const allEntries = getAllSubscriptionReportEntries();
+  const searchVal = (document.getElementById("subsSearchInput")?.value || "").trim().toLowerCase();
+  const typeFilter = document.getElementById("subsTypeFilter")?.value || "ALL";
+  const dateFrom = document.getElementById("subsDateFrom")?.value || "";
+  const dateTo = document.getElementById("subsDateTo")?.value || "";
+  const sortMode = document.getElementById("subsSortSelect")?.value || "newest";
+
+  const filtered = allEntries.filter((e) => {
+    if (typeFilter === "UNSPECIFIED") {
+      if (e.hasExplicitPlan) return false;
+    } else if (typeFilter !== "ALL") {
+      if (e.saleLabel !== typeFilter) return false;
+    }
+
+    if (dateFrom && e.updatedDateKey && e.updatedDateKey < dateFrom) return false;
+    if (dateTo && e.updatedDateKey && e.updatedDateKey > dateTo) return false;
+
+    if (searchVal) {
+      const hay = `${e.lead.name || ""} ${e.lead.phone || ""} ${e.saleLabel || ""} ${e.extraNote || ""}`.toLowerCase();
+      if (!hay.includes(searchVal)) return false;
+    }
+    return true;
+  });
+
+  if (sortMode === "oldest") {
+    filtered.sort((a, b) => a.updatedAtMs - b.updatedAtMs);
+  } else if (sortMode === "name") {
+    filtered.sort((a, b) => String(a.lead.name || "").localeCompare(String(b.lead.name || ""), "he"));
+  } else {
+    filtered.sort((a, b) => b.updatedAtMs - a.updatedAtMs);
+  }
+
+  return { allEntries, filtered };
+}
+
+function setSubsKpiFilter(filterVal) {
+  const sel = document.getElementById("subsTypeFilter");
+  if (sel) {
+    sel.value = filterVal;
+  }
+  renderSubscriptionsPage();
+}
+
+function clearSubsDateRange() {
+  const fromEl = document.getElementById("subsDateFrom");
+  const toEl = document.getElementById("subsDateTo");
+  if (fromEl) fromEl.value = "";
+  if (toEl) toEl.value = "";
+  renderSubscriptionsPage();
+}
+
+function renderSubscriptionsPage() {
+  const allEntries = getAllSubscriptionReportEntries();
+
+  // Always update sidebar badge count
+  const sideBadge = document.getElementById("sidebarSubsCountBadge");
+  if (sideBadge) sideBadge.textContent = allEntries.length;
+
+  const pageEl = document.getElementById("pageSubscriptions");
+  if (!pageEl || pageEl.style.display === "none") return;
+
+  // Build ordered list of subscription types (configured options + any historical custom labels)
+  const configuredOpts = getSaleOptionsList();
+  const discoveredTypes = [];
+  configuredOpts.forEach((opt) => {
+    if (opt && !discoveredTypes.includes(opt)) discoveredTypes.push(opt);
+  });
+  allEntries.forEach((e) => {
+    if (e.saleLabel && !discoveredTypes.includes(e.saleLabel)) {
+      discoveredTypes.push(e.saleLabel);
+    }
+  });
+
+  // Sync dropdown options while keeping current selection
+  const typeSelect = document.getElementById("subsTypeFilter");
+  const currentTypeVal = typeSelect ? typeSelect.value || "ALL" : "ALL";
+  if (typeSelect) {
+    const unspecifiedCount = allEntries.filter((e) => !e.hasExplicitPlan).length;
+    typeSelect.innerHTML =
+      `<option value="ALL">כל המנויים (${allEntries.length})</option>` +
+      discoveredTypes
+        .map((t) => {
+          const cnt = allEntries.filter((e) => e.saleLabel === t).length;
+          return `<option value="${escapeHtml(t)}" ${currentTypeVal === t ? "selected" : ""}>🎉 ${escapeHtml(t)} (${cnt})</option>`;
+        })
+        .join("") +
+      (unspecifiedCount > 0
+        ? `<option value="UNSPECIFIED" ${currentTypeVal === "UNSPECIFIED" ? "selected" : ""}>⚠️ לא צוין — להשלמה (${unspecifiedCount})</option>`
+        : "");
+    if (
+      currentTypeVal !== "ALL" &&
+      currentTypeVal !== "UNSPECIFIED" &&
+      !discoveredTypes.includes(currentTypeVal)
+    ) {
+      typeSelect.value = "ALL";
+    }
+  }
+
+  const activeType = typeSelect ? typeSelect.value : "ALL";
+
+  // Clear dates button visibility
+  const fromVal = document.getElementById("subsDateFrom")?.value || "";
+  const toVal = document.getElementById("subsDateTo")?.value || "";
+  const clearBtn = document.getElementById("subsClearDatesBtn");
+  if (clearBtn) clearBtn.style.display = fromVal || toVal ? "inline-flex" : "none";
+
+  // Render clickable KPI breakdown cards
+  const kpiWrap = document.getElementById("subsKpiStrip");
+  if (kpiWrap) {
+    const unspecifiedCount = allEntries.filter((e) => !e.hasExplicitPlan).length;
+    const kpiCards = [
+      {
+        key: "ALL",
+        label: "📊 סה״כ מנויים בדוח",
+        count: allEntries.length,
+        extraClass: "",
+      },
+      ...discoveredTypes.map((t) => ({
+        key: t,
+        label: `🎉 ${t}`,
+        count: allEntries.filter((e) => e.saleLabel === t).length,
+        extraClass: "",
+      })),
+    ];
+
+    if (unspecifiedCount > 0) {
+      kpiCards.push({
+        key: "UNSPECIFIED",
+        label: "⚠️ לא צוין סוג מנוי",
+        count: unspecifiedCount,
+        extraClass: "kpi-unspecified",
+      });
+    }
+
+    kpiWrap.innerHTML = kpiCards
+      .map(
+        (c) => `
+        <button
+          type="button"
+          class="subs-kpi-card ${c.extraClass} ${activeType === c.key ? "active" : ""}"
+          onclick="setSubsKpiFilter('${escapeHtml(c.key).replace(/'/g, "\\'")}')"
+        >
+          <span class="subs-kpi-label">${escapeHtml(c.label)}</span>
+          <span class="subs-kpi-value">${c.count}</span>
+        </button>
+      `
+      )
+      .join("");
+  }
+
+  const { filtered } = getFilteredSubscriptionReportEntries();
+
+  const summaryEl = document.getElementById("subsSummaryCount");
+  if (summaryEl) {
+    summaryEl.textContent = `${filtered.length} מתוך ${allEntries.length} מנויים`;
+  }
+
+  const contentEl = document.getElementById("subsReportContent");
+  if (!contentEl) return;
+
+  if (filtered.length === 0) {
+    contentEl.innerHTML = `
+      <div class="panel-empty">
+        <p style="margin: 0;">לא נמצאו מנויים התואמים לסינון הנוכחי.</p>
+      </div>
+    `;
+    return;
+  }
+
+  // Desktop 4-column table (שם, טלפון, סוג מנוי, תאריך עדכון)
+  const tableRowsHtml = filtered
+    .map((e) => {
+      const subBadgeHtml = e.hasExplicitPlan
+        ? `<span class="sale-inline-pill">🎉 ${escapeHtml(e.saleLabel)}</span>${
+            e.extraNote ? `<div style="font-size: 11.5px; color: var(--muted); margin-top: 3px;">${escapeHtml(e.extraNote)}</div>` : ""
+          }`
+        : `<span class="subs-unspecified-pill">⚠️ לא צוין</span>`;
+
+      const editBtnLabel = e.hasExplicitPlan ? "✏️" : "✏️ הגדר מנוי";
+      const stageTag = e.stage
+        ? `<span style="font-size: 11.5px; color: var(--muted); font-weight: 500;"> · ${escapeHtml(e.stage.name)}</span>`
+        : "";
+
+      return `
+        <tr onclick="openLeadDrawer('${e.lead.id}', event)">
+          <td>
+            <strong>${escapeHtml(e.lead.name)}</strong>${stageTag}
+          </td>
+          <td onclick="event.stopPropagation()">
+            <div class="lead-contact-row">
+              <a class="lead-phone" href="tel:${escapeHtml(e.lead.phone)}" dir="ltr">📞 ${escapeHtml(e.lead.phone)}</a>
+              <a class="wa-inline-btn" href="${getWhatsAppUrl(e.lead.phone)}" target="_blank" rel="noreferrer" title="שלח הודעת וואטסאפ">💬 וואטסאפ</a>
+            </div>
+          </td>
+          <td onclick="event.stopPropagation()">
+            <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+              <div>${subBadgeHtml}</div>
+              <button
+                class="btn secondary sm"
+                style="height: 26px; padding: 0 8px; font-size: 11.5px;"
+                type="button"
+                onclick="openSaleOptionModal('${e.lead.id}', '${e.lead.stageId}', 'עדכון מנוי', true)"
+                title="עדכן סוג מנוי"
+              >${editBtnLabel}</button>
+            </div>
+          </td>
+          <td dir="ltr" style="text-align: right; font-weight: 600; color: var(--muted); white-space: nowrap;">
+            📅 ${escapeHtml(e.updatedDateTime)}
+          </td>
+        </tr>
+      `;
+    })
+    .join("");
+
+  // Mobile Zero-Horizontal-Scroll Cards
+  const mobileCardsHtml = filtered
+    .map((e) => {
+      const subBadgeHtml = e.hasExplicitPlan
+        ? `<span class="sale-inline-pill">🎉 ${escapeHtml(e.saleLabel)}</span>`
+        : `<span class="subs-unspecified-pill">⚠️ לא צוין</span>`;
+
+      return `
+        <article class="subs-mobile-card" onclick="openLeadDrawer('${e.lead.id}', event)">
+          <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;">
+            <strong style="font-size: 15px;">${escapeHtml(e.lead.name)}</strong>
+            <span style="font-size: 11.5px; color: var(--muted);" dir="ltr">📅 ${escapeHtml(e.updatedDateOnly)}</span>
+          </div>
+          <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;" onclick="event.stopPropagation()">
+            <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+              ${subBadgeHtml}
+              ${e.stage ? `<span class="pf-badge pf-past" style="font-size: 11px;">${escapeHtml(e.stage.name)}</span>` : ""}
+            </div>
+            <button
+              class="btn secondary sm"
+              style="height: 28px; padding: 0 9px; font-size: 12px;"
+              type="button"
+              onclick="openSaleOptionModal('${e.lead.id}', '${e.lead.stageId}', 'עדכון מנוי', true)"
+            >${e.hasExplicitPlan ? "✏️ שנה מנוי" : "✏️ הגדר מנוי"}</button>
+          </div>
+          ${e.extraNote ? `<div style="font-size: 12px; color: var(--muted);">${escapeHtml(e.extraNote)}</div>` : ""}
+          <div class="lead-contact-row" onclick="event.stopPropagation()">
+            <a class="lead-phone" href="tel:${escapeHtml(e.lead.phone)}" dir="ltr">📞 ${escapeHtml(e.lead.phone)}</a>
+            <a class="wa-inline-btn" href="${getWhatsAppUrl(e.lead.phone)}" target="_blank" rel="noreferrer">💬 וואטסאפ</a>
+          </div>
+        </article>
+      `;
+    })
+    .join("");
+
+  contentEl.innerHTML = `
+    <div class="subs-table-wrap">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>שם</th>
+            <th>טלפון</th>
+            <th>סוג מנוי</th>
+            <th>תאריך עדכון</th>
+          </tr>
+        </thead>
+        <tbody>${tableRowsHtml}</tbody>
+      </table>
+    </div>
+    <div class="subs-mobile-cards">${mobileCardsHtml}</div>
+  `;
+}
+
+function exportSubscriptionsReportToExcel() {
+  if (typeof XLSX === "undefined") {
+    showToast("⚠️ ספריית האקסל עדיין נטענת, נסה שוב בעוד שנייה");
+    return;
+  }
+
+  const { filtered } = getFilteredSubscriptionReportEntries();
+  if (filtered.length === 0) {
+    showToast("ℹ️ אין מנויים לייצוא בסינון הנוכחי");
+    return;
+  }
+
+  const rows = filtered.map((e) => ({
+    "שם": e.lead.name || "",
+    "טלפון": e.lead.phone || "",
+    "סוג מנוי": e.hasExplicitPlan ? e.saleLabel : "לא צוין",
+    "תאריך עדכון": e.updatedDateTime,
+    "שלב נוכחי": e.stage ? e.stage.name : "",
+    "הערת מכירה": e.extraNote || "",
+  }));
+
+  const ws = XLSX.utils.json_to_sheet(rows);
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, "דוח מנויים - בית היוגה");
+  const fileName = `beit-hayoga-subscriptions-${getOffsetDateKey(0)}.xlsx`;
+  XLSX.writeFile(wb, fileName);
+  showToast(`⬇️ דוח המנויים (${rows.length} רשומות) הורד לקובץ "${fileName}"`);
+}
+
+// Hook renderSubscriptionsPage into renderAll so badge & table stay live automatically
+const origRenderAllForSubs = renderAll;
+renderAll = function () {
+  origRenderAllForSubs();
+  renderSubscriptionsPage();
+};
 
 </script>
 </body>
