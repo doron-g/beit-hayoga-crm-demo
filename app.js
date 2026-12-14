@@ -2970,21 +2970,41 @@ document.addEventListener("DOMContentLoaded", () => {
 
 let importedExcelHeaders = [];
 let importedExcelRows = [];
+let activeImportPreviewTab = "ready";
+let lastImportPreviewResult = null;
+let lastImportSkippedItems = [];
 
 function openImportExcelModal() {
   importedExcelHeaders = [];
   importedExcelRows = [];
+  activeImportPreviewTab = "ready";
+  lastImportPreviewResult = null;
+  lastImportSkippedItems = [];
 
   const fileInput = document.getElementById("excelFileInput");
   if (fileInput) fileInput.value = "";
+
+  const dropzone = document.getElementById("importDropzoneBox");
+  if (dropzone) dropzone.style.display = "";
+
+  const resultSec = document.getElementById("importResultSummarySection");
+  if (resultSec) resultSec.style.display = "none";
+
+  const cancelBtn = document.getElementById("cancelImportBtn");
+  if (cancelBtn) {
+    cancelBtn.textContent = "ביטול";
+    cancelBtn.className = "btn secondary";
+  }
 
   document.getElementById("importFileTitle").innerHTML =
     `לחץ כאן לבחירת קובץ אקסל (<code>.xlsx</code>, <code>.xls</code>) או <code>.csv</code>`;
   document.getElementById("importFileStats").textContent =
     "המערכת תזהה אוטומטית את עמודות הקובץ ותאפשר לך למפות אותן לשדות הלידים של בית היוגה";
   document.getElementById("importMappingSection").style.display = "none";
-  document.getElementById("confirmImportBtn").disabled = true;
-  document.getElementById("confirmImportBtn").textContent = "✅ ייבא לידים למערכת";
+  const confirmBtn = document.getElementById("confirmImportBtn");
+  confirmBtn.style.display = "";
+  confirmBtn.disabled = true;
+  confirmBtn.textContent = "✅ ייבא לידים למערכת";
 
   const defStageSel = document.getElementById("mapDefaultStage");
   if (defStageSel) {
@@ -3153,7 +3173,17 @@ function buildMappedLeadsPreviewData() {
   const autoCreateStages = document.getElementById("mapAutoCreateStages").checked;
 
   if (!colName || !colPhone) {
-    return { valid: false, reason: "יש לבחור עמודת 'שם מלא' ועמודת 'טלפון'", items: [], skippedDups: 0, updatedDups: 0, newStagesToCreate: [] };
+    return {
+      valid: false,
+      reason: "יש לבחור עמודת 'שם מלא' ועמודת 'טלפון'",
+      items: [],
+      skippedDups: 0,
+      skippedItems: [],
+      updatedDups: 0,
+      updatedItems: [],
+      newStagesToCreate: [],
+      dupMode,
+    };
   }
 
   const existingPhonesMap = new Map();
@@ -3162,13 +3192,16 @@ function buildMappedLeadsPreviewData() {
     if (norm) existingPhonesMap.set(norm, l);
   });
 
-  const seenInFile = new Set();
+  const seenInFile = new Map(); // normPhone -> { rowIndex, name }
   const items = [];
+  const skippedItems = [];
+  const updatedItems = [];
   const newStagesSet = new Set();
   let skippedDups = 0;
   let updatedDups = 0;
 
   importedExcelRows.forEach((row, idx) => {
+    const rowIndex = idx + 2;
     const name = String(row[colName] || "").trim();
     const phone = cleanImportedPhone(row[colPhone]);
     if (!name && !phone) return;
@@ -3176,16 +3209,42 @@ function buildMappedLeadsPreviewData() {
 
     const normPhone = normalizePhoneForComparison(phone);
     const existingLead = normPhone ? existingPhonesMap.get(normPhone) : null;
-    const isDupInFile = normPhone && seenInFile.has(normPhone);
+    const prevInFile = normPhone ? seenInFile.get(normPhone) : null;
+    const isDupInFile = Boolean(prevInFile);
 
     if ((existingLead || isDupInFile) && dupMode === "skip") {
       skippedDups++;
+      const existingStage = existingLead ? getStageById(existingLead.stageId) : null;
+      skippedItems.push({
+        rowIndex,
+        name,
+        phone,
+        normPhone,
+        reasonType: existingLead ? "existing_crm" : "dup_in_file",
+        existingLeadId: existingLead ? existingLead.id : null,
+        existingLeadName: existingLead ? existingLead.name : prevInFile ? prevInFile.name : "",
+        existingStageName: existingStage ? existingStage.name : "",
+        firstFileRow: prevInFile ? prevInFile.rowIndex : null,
+      });
       return;
     }
 
-    if (normPhone) seenInFile.add(normPhone);
+    if (normPhone && !seenInFile.has(normPhone)) {
+      seenInFile.set(normPhone, { rowIndex, name });
+    }
     if (existingLead && dupMode === "update") {
       updatedDups++;
+      const existingStage = getStageById(existingLead.stageId);
+      updatedItems.push({
+        rowIndex,
+        name,
+        phone,
+        normPhone,
+        reasonType: "will_update",
+        existingLeadId: existingLead.id,
+        existingLeadName: existingLead.name,
+        existingStageName: existingStage ? existingStage.name : "",
+      });
     }
 
     const email = colEmail ? String(row[colEmail] || "").trim() : "";
@@ -3221,7 +3280,7 @@ function buildMappedLeadsPreviewData() {
     const rawDate = colCreated ? String(row[colCreated] || "").trim() : "";
 
     items.push({
-      rowIndex: idx + 2,
+      rowIndex,
       name,
       phone,
       normPhone,
@@ -3241,26 +3300,187 @@ function buildMappedLeadsPreviewData() {
     valid: true,
     items,
     skippedDups,
+    skippedItems,
     updatedDups,
+    updatedItems,
     newStagesToCreate: Array.from(newStagesSet),
+    dupMode,
   };
+}
+
+function buildImportDuplicatesTableHtml(dupList) {
+  if (!Array.isArray(dupList) || dupList.length === 0) {
+    return `<div style="padding: 16px; text-align: center; color: var(--muted);">אין רשומות כפולות 🎉</div>`;
+  }
+
+  const rowsHtml = dupList
+    .map((d) => {
+      let matchCell = "";
+      if (d.reasonType === "existing_crm") {
+        matchCell = `קיים במערכת אצל <strong>${escapeHtml(d.existingLeadName)}</strong>${
+          d.existingStageName ? ` <span class="pf-badge pf-past" style="font-size: 11px;">${escapeHtml(d.existingStageName)}</span>` : ""
+        }`;
+      } else if (d.reasonType === "will_update") {
+        matchCell = `יעדכן את <strong>${escapeHtml(d.existingLeadName)}</strong>${
+          d.existingStageName ? ` <span class="pf-badge pf-past" style="font-size: 11px;">${escapeHtml(d.existingStageName)}</span>` : ""
+        }`;
+      } else {
+        matchCell = `כפילות בתוך קובץ האקסל (הופיע כבר בשורה ${d.firstFileRow} · "${escapeHtml(d.existingLeadName)}")`;
+      }
+
+      const openBtn = d.existingLeadId
+        ? `<button class="btn secondary sm" style="height: 26px; padding: 0 8px; font-size: 11.5px;" type="button" onclick="openExistingLeadFromImport('${d.existingLeadId}')">👁️ פתח</button>`
+        : `<span style="color: var(--faint); font-size: 11.5px;">בקובץ</span>`;
+
+      return `
+        <tr>
+          <td style="color: var(--muted); font-weight: 600; white-space: nowrap;">שורה ${d.rowIndex}</td>
+          <td><strong>${escapeHtml(d.name)}</strong></td>
+          <td dir="ltr" style="color: var(--amber-ink); font-weight: 700; white-space: nowrap;">${escapeHtml(d.phone)}</td>
+          <td style="font-size: 12px;">${matchCell}</td>
+          <td style="white-space: nowrap;">${openBtn}</td>
+        </tr>
+      `;
+    })
+    .join("");
+
+  return `
+    <table class="data-table" style="font-size: 12.5px;">
+      <thead>
+        <tr>
+          <th>שורה</th>
+          <th>שם באקסל</th>
+          <th>טלפון</th>
+          <th>כפול מול</th>
+          <th>צפייה</th>
+        </tr>
+      </thead>
+      <tbody>${rowsHtml}</tbody>
+    </table>
+  `;
+}
+
+function openExistingLeadFromImport(leadId) {
+  closeImportExcelModal();
+  openLeadDrawer(leadId);
+}
+
+function setImportPreviewTab(tabName) {
+  activeImportPreviewTab = tabName;
+  renderImportPreviewActiveTab();
+}
+
+function renderImportPreviewActiveTab() {
+  const previewContainer = document.getElementById("importPreviewContainer");
+  const tabReady = document.getElementById("importTabReady");
+  const tabSkipped = document.getElementById("importTabSkipped");
+  const res = lastImportPreviewResult;
+  if (!previewContainer || !res || !res.valid) return;
+
+  const secondaryList = res.dupMode === "update" ? res.updatedItems : res.skippedItems;
+  if (activeImportPreviewTab === "skipped" && secondaryList.length === 0) {
+    activeImportPreviewTab = "ready";
+  }
+
+  if (tabReady) tabReady.classList.toggle("active", activeImportPreviewTab === "ready");
+  if (tabSkipped) tabSkipped.classList.toggle("active", activeImportPreviewTab === "skipped");
+
+  if (activeImportPreviewTab === "skipped") {
+    previewContainer.innerHTML = buildImportDuplicatesTableHtml(secondaryList);
+    return;
+  }
+
+  const totalReady = res.items.length;
+  if (totalReady === 0) {
+    const dupNote = res.skippedDups > 0 ? ` (${res.skippedDups} כפילויות ידולגו — לחץ על לשונית הכפילויות לצפייה)` : "";
+    previewContainer.innerHTML = `<div style="padding: 16px; text-align: center; color: var(--muted);">לא נמצאו שורות חדשות לייבוא${dupNote}.</div>`;
+    return;
+  }
+
+  const sample = res.items.slice(0, 8);
+  const rowsHtml = sample
+    .map(
+      (item) => `
+      <tr>
+        <td style="color: var(--muted); font-size: 11.5px; white-space: nowrap;">שורה ${item.rowIndex}</td>
+        <td><strong>${escapeHtml(item.name)}</strong></td>
+        <td dir="ltr" style="color: var(--accent); font-weight: 700; white-space: nowrap;">${escapeHtml(item.phone)}</td>
+        <td dir="ltr">${escapeHtml(item.email || "—")}</td>
+        <td><span class="pf-badge pf-past">${escapeHtml(item.stageDisplayName)}</span></td>
+        <td><span class="pf-badge ${getPlatformBadgeClass(item.platform)}">${escapeHtml(item.platform)}</span></td>
+        <td style="font-size: 12px; color: var(--muted);">${escapeHtml(item.meta)}</td>
+      </tr>
+    `
+    )
+    .join("");
+
+  const moreNote =
+    totalReady > sample.length
+      ? `<div style="padding: 8px 12px; font-size: 12px; color: var(--muted); background: var(--panel-2); border-top: 1px solid var(--border); text-align: center;">מוצגות ${sample.length} שורות ראשונות מתוך ${totalReady} לידים שייובאו</div>`
+      : "";
+
+  previewContainer.innerHTML = `
+    <table class="data-table" style="font-size: 12.5px;">
+      <thead>
+        <tr>
+          <th>שורה</th>
+          <th>שם מלא</th>
+          <th>טלפון</th>
+          <th>אימייל</th>
+          <th>יעד בלוח</th>
+          <th>פלטפורמה</th>
+          <th>קמפיין / פרטים</th>
+        </tr>
+      </thead>
+      <tbody>${rowsHtml}</tbody>
+    </table>
+    ${moreNote}
+  `;
 }
 
 function updateImportPreview() {
   const previewContainer = document.getElementById("importPreviewContainer");
   const summaryBadge = document.getElementById("importSummaryBadge");
   const confirmBtn = document.getElementById("confirmImportBtn");
+  const tabReadyCount = document.getElementById("importTabReadyCount");
+  const tabSkipped = document.getElementById("importTabSkipped");
+  const exportBtn = document.getElementById("exportImportSkippedBtn");
 
   const res = buildMappedLeadsPreviewData();
+  lastImportPreviewResult = res;
+  lastImportSkippedItems = res.valid ? res.skippedItems : [];
 
   if (!res.valid) {
     summaryBadge.textContent = res.reason;
     previewContainer.innerHTML = `<div style="padding: 16px; text-align: center; color: var(--red-ink); font-weight: 600;">${escapeHtml(res.reason)}</div>`;
     confirmBtn.disabled = true;
+    if (tabSkipped) tabSkipped.style.display = "none";
+    if (exportBtn) exportBtn.style.display = "none";
     return;
   }
 
   const totalReady = res.items.length;
+  const secondaryList = res.dupMode === "update" ? res.updatedItems : res.skippedItems;
+
+  if (tabReadyCount) tabReadyCount.textContent = `(${totalReady})`;
+  if (tabSkipped) {
+    if (secondaryList.length > 0) {
+      tabSkipped.style.display = "inline-flex";
+      tabSkipped.classList.add("has-dups");
+      tabSkipped.innerHTML =
+        res.dupMode === "update"
+          ? `🔄 קיימים שיעודכנו <span id="importTabSkippedCount">(${secondaryList.length})</span>`
+          : `⚠️ כפילויות שידולגו <span id="importTabSkippedCount">(${secondaryList.length})</span>`;
+    } else {
+      tabSkipped.style.display = "none";
+      tabSkipped.classList.remove("has-dups");
+    }
+  }
+
+  if (exportBtn) {
+    exportBtn.style.display = res.skippedItems.length > 0 ? "inline-flex" : "none";
+  }
+
   const dupNote =
     res.skippedDups > 0
       ? ` (${res.skippedDups} כפילויות ידולגו)`
@@ -3272,42 +3492,42 @@ function updateImportPreview() {
   confirmBtn.disabled = totalReady === 0;
   confirmBtn.textContent = `✅ ייבא ${totalReady} לידים למערכת`;
 
-  if (totalReady === 0) {
-    previewContainer.innerHTML = `<div style="padding: 16px; text-align: center; color: var(--muted);">לא נמצאו שורות חדשות לייבוא${dupNote}.</div>`;
+  // Auto-open Skipped Duplicates tab if 0 new rows are ready and duplicates exist
+  if (totalReady === 0 && secondaryList.length > 0) {
+    activeImportPreviewTab = "skipped";
+  } else if (secondaryList.length === 0) {
+    activeImportPreviewTab = "ready";
+  }
+
+  renderImportPreviewActiveTab();
+}
+
+function exportSkippedDuplicatesToExcel() {
+  if (typeof XLSX === "undefined") {
+    showToast("⚠️ ספריית האקסל עדיין נטענת, נסה שוב בעוד שנייה");
+    return;
+  }
+  const list = lastImportSkippedItems || [];
+  if (list.length === 0) {
+    showToast("ℹ️ אין כפילויות לייצוא");
     return;
   }
 
-  const sample = res.items.slice(0, 3);
-  const rowsHtml = sample
-    .map(
-      (item) => `
-      <tr>
-        <td><strong>${escapeHtml(item.name)}</strong></td>
-        <td dir="ltr" style="color: var(--accent); font-weight: 700;">${escapeHtml(item.phone)}</td>
-        <td dir="ltr">${escapeHtml(item.email || "—")}</td>
-        <td><span class="pf-badge pf-past">${escapeHtml(item.stageDisplayName)}</span></td>
-        <td><span class="pf-badge ${getPlatformBadgeClass(item.platform)}">${escapeHtml(item.platform)}</span></td>
-        <td style="font-size: 12px; color: var(--muted);">${escapeHtml(item.meta)}</td>
-      </tr>
-    `
-    )
-    .join("");
+  const rows = list.map((d) => ({
+    "שורה בקובץ המקור": d.rowIndex,
+    "שם באקסל": d.name || "",
+    "טלפון": d.phone || "",
+    "סיבת דילוג": d.reasonType === "existing_crm" ? "כבר קיים במערכת" : `כפילות בתוך קובץ האקסל (שורה ${d.firstFileRow})`,
+    "ליד קיים תואם": d.existingLeadName || "",
+    "שלב נוכחי במערכת": d.existingStageName || "",
+  }));
 
-  previewContainer.innerHTML = `
-    <table class="data-table" style="font-size: 12.5px;">
-      <thead>
-        <tr>
-          <th>שם מלא</th>
-          <th>טלפון</th>
-          <th>אימייל</th>
-          <th>יעד בלוח</th>
-          <th>פלטפורמה</th>
-          <th>קמפיין / פרטים</th>
-        </tr>
-      </thead>
-      <tbody>${rowsHtml}</tbody>
-    </table>
-  `;
+  const ws = XLSX.utils.json_to_sheet(rows);
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, "כפילויות שדולגו");
+  const fileName = `beit-hayoga-skipped-duplicates-${getOffsetDateKey(0)}.xlsx`;
+  XLSX.writeFile(wb, fileName);
+  showToast(`⬇️ רשימת ${rows.length} הכפילויות הורדה לקובץ "${fileName}"`);
 }
 
 function executeExcelImport() {
@@ -3405,14 +3625,56 @@ function executeExcelImport() {
   });
 
   saveState();
-  closeImportExcelModal();
   renderAll();
 
   const msgParts = [];
   if (addedCount > 0) msgParts.push(`${addedCount} לידים חדשים יובאו`);
   if (updatedCount > 0) msgParts.push(`${updatedCount} לידים קיימים עודכנו`);
   if (res.skippedDups > 0) msgParts.push(`${res.skippedDups} כפילויות דולגו`);
-  showToast(`✅ הייבוא הושלם ונשמר ב-Google Sheets: ${msgParts.join(" · ")}!`);
+  const summaryText = msgParts.join(" · ");
+  showToast(`✅ הייבוא הושלם ונשמר ב-Google Sheets: ${summaryText}!`);
+
+  // Keep short post-import summary open with the full list of skipped duplicate records
+  lastImportSkippedItems = res.skippedItems || [];
+  const dropzone = document.getElementById("importDropzoneBox");
+  const mappingSec = document.getElementById("importMappingSection");
+  const resultSec = document.getElementById("importResultSummarySection");
+  const banner = document.getElementById("importResultBanner");
+  const skippedWrap = document.getElementById("importResultSkippedWrap");
+  const skippedTitle = document.getElementById("importResultSkippedTitle");
+  const skippedTable = document.getElementById("importResultSkippedTable");
+  const confirmBtn = document.getElementById("confirmImportBtn");
+  const cancelBtn = document.getElementById("cancelImportBtn");
+
+  if (dropzone) dropzone.style.display = "none";
+  if (mappingSec) mappingSec.style.display = "none";
+  if (confirmBtn) confirmBtn.style.display = "none";
+  if (cancelBtn) {
+    cancelBtn.textContent = "סגור";
+    cancelBtn.className = "btn";
+  }
+
+  if (banner) {
+    banner.textContent = `✅ הייבוא הושלם בהצלחה! ${summaryText}.`;
+  }
+
+  if (skippedWrap && skippedTable) {
+    if (lastImportSkippedItems.length > 0) {
+      if (skippedTitle) {
+        skippedTitle.textContent = `⚠️ ${lastImportSkippedItems.length} רשומות כפולות שדולגו בייבוא:`;
+      }
+      skippedTable.innerHTML = buildImportDuplicatesTableHtml(lastImportSkippedItems);
+      skippedWrap.style.display = "flex";
+    } else {
+      skippedWrap.style.display = "none";
+    }
+  }
+
+  if (resultSec) {
+    resultSec.style.display = "flex";
+  } else {
+    closeImportExcelModal();
+  }
 }
 
 function exportLeadsToExcel() {

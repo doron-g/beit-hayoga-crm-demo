@@ -11,7 +11,7 @@
   <title>בית היוגה · מערכת ניהול לידים ומשימות (CRM)</title>
   <link rel="icon" type="image/png" href="apple-touch-icon.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="https://doron-g.github.io/beit-hayoga-crm-demo/apple-touch-icon.png" />
-  <link rel="stylesheet" href="styles.css?v=20261208a" />
+  <link rel="stylesheet" href="styles.css?v=20261214a" />
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 </head>
 <body>
@@ -645,7 +645,7 @@
       </div>
       <div class="modal-body">
         <!-- Step 1: File Dropzone / Picker -->
-        <div class="import-dropzone" onclick="document.getElementById('excelFileInput').click()">
+        <div id="importDropzoneBox" class="import-dropzone" onclick="document.getElementById('excelFileInput').click()">
           <input
             id="excelFileInput"
             type="file"
@@ -748,18 +748,51 @@
             <span>אם בעמודת "שלב/סטטוס" באקסל מופיע סטטוס חדש שלא קיים בלוח — צור עבורו אוטומטית עמודה חדשה בלוח!</span>
           </label>
 
-          <!-- Preview Table -->
+          <!-- Preview Section with Tabs (Ready vs. Skipped Duplicates) -->
           <div>
-            <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; flex-wrap: wrap; gap: 6px;">
-              <strong style="font-size: 13.5px;">👀 תצוגה מקדימה של הלידים שייובאו (3 שורות ראשונות):</strong>
-              <span id="importSummaryBadge" class="pf-badge pf-fb" style="font-size: 12px;">0 לידים מוכנים לייבוא</span>
+            <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; flex-wrap: wrap; gap: 8px;">
+              <div class="import-preview-tabs" role="tablist">
+                <button id="importTabReady" class="import-preview-tab active" type="button" onclick="setImportPreviewTab('ready')">
+                  ✅ מוכנים לייבוא <span id="importTabReadyCount">(0)</span>
+                </button>
+                <button id="importTabSkipped" class="import-preview-tab" type="button" onclick="setImportPreviewTab('skipped')" style="display: none;">
+                  ⚠️ כפילויות שידולגו <span id="importTabSkippedCount">(0)</span>
+                </button>
+              </div>
+              <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                <button
+                  id="exportImportSkippedBtn"
+                  class="btn secondary sm"
+                  type="button"
+                  style="display: none; height: 30px; font-size: 12px;"
+                  onclick="exportSkippedDuplicatesToExcel()"
+                >⬇️ הורד כפילויות לאקסל</button>
+                <span id="importSummaryBadge" class="pf-badge pf-fb" style="font-size: 12px;">0 לידים מוכנים לייבוא</span>
+              </div>
             </div>
-            <div id="importPreviewContainer" style="overflow-x: auto; border: 1px solid var(--border); border-radius: 10px;"></div>
+            <div id="importPreviewContainer" class="import-preview-scroll"></div>
+          </div>
+        </div>
+
+        <!-- Post-Import Short Summary Section -->
+        <div id="importResultSummarySection" style="display: none; flex-direction: column; gap: 12px;">
+          <div id="importResultBanner" class="import-summary-banner"></div>
+          <div id="importResultSkippedWrap" style="display: none; flex-direction: column; gap: 8px;">
+            <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;">
+              <strong id="importResultSkippedTitle" style="font-size: 13.5px; color: var(--amber-ink);">⚠️ רשומות כפולות שדולגו בייבוא:</strong>
+              <button
+                class="btn secondary sm"
+                type="button"
+                style="height: 30px; font-size: 12px;"
+                onclick="exportSkippedDuplicatesToExcel()"
+              >⬇️ הורד כפילויות לאקסל</button>
+            </div>
+            <div id="importResultSkippedTable" class="import-preview-scroll"></div>
           </div>
         </div>
       </div>
       <div class="modal-foot">
-        <button class="btn secondary" type="button" onclick="closeImportExcelModal()">ביטול</button>
+        <button id="cancelImportBtn" class="btn secondary" type="button" onclick="closeImportExcelModal()">ביטול</button>
         <button id="confirmImportBtn" class="btn" type="button" disabled onclick="executeExcelImport()">
           ✅ ייבא לידים למערכת
         </button>
@@ -977,6 +1010,6 @@
   <!-- Toast Container -->
   <div id="toastContainer" class="toast-container"></div>
 
-  <script src="app.js?v=20261208a"></script>
+  <script src="app.js?v=20261214a"></script>
 </body>
 </html>
