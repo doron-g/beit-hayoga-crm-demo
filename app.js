@@ -285,6 +285,8 @@ function loadState() {
         if (!Array.isArray(parsed.tasks)) parsed.tasks = getDefaultState().tasks;
         if (!parsed.activePage) parsed.activePage = "crm";
         if (!parsed.tasksTab) parsed.tasksTab = "today";
+        // Always start fresh with no hidden search filter on page reload
+        parsed.searchQuery = "";
         return parsed;
       }
     }
@@ -296,7 +298,9 @@ function loadState() {
 
 function saveState() {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    // Never persist transient searchQuery into localStorage
+    const snapshot = { ...state, searchQuery: "" };
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(snapshot));
   } catch (e) {
     console.warn("Could not save state", e);
   }
@@ -1339,6 +1343,15 @@ function renderListView() {
 
 function renderAll() {
   document.getElementById("showTerminalColsToggle").checked = state.showAllColumns;
+  const searchEl = document.getElementById("searchInput");
+  if (searchEl && document.activeElement !== searchEl && searchEl.value !== (state.searchQuery || "")) {
+    searchEl.value = state.searchQuery || "";
+  }
+  const clearSearchBtn = document.getElementById("clearSearchBtn");
+  if (clearSearchBtn) {
+    const hasQ = Boolean((state.searchQuery || "").trim());
+    clearSearchBtn.style.display = hasQ ? "inline-flex" : "none";
+  }
   renderActiveRulesStrip();
   renderKanban();
   renderListView();
@@ -1369,6 +1382,13 @@ function toggleShowAllColumns(checked) {
 
 function handleSearch(val) {
   state.searchQuery = val;
+  renderAll();
+}
+
+function clearSearchQuery() {
+  state.searchQuery = "";
+  const searchEl = document.getElementById("searchInput");
+  if (searchEl) searchEl.value = "";
   renderAll();
 }
 

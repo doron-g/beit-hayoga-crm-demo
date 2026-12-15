@@ -11,7 +11,7 @@
   <title>בית היוגה · מערכת ניהול לידים ומשימות (CRM)</title>
   <link rel="icon" type="image/png" href="apple-touch-icon.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="https://doron-g.github.io/beit-hayoga-crm-demo/apple-touch-icon.png" />
-  <link rel="stylesheet" href="styles.css?v=20261214b" />
+  <link rel="stylesheet" href="styles.css?v=20261215a" />
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 </head>
 <body>
@@ -146,7 +146,7 @@
       <main id="pageCrm" class="app-content">
         <!-- Toolbar -->
         <div class="crm-toolbar">
-          <div class="crm-search">
+          <div class="crm-search" style="display: flex; align-items: center; gap: 6px;">
             <input
               id="searchInput"
               class="input-control"
@@ -154,6 +154,14 @@
               placeholder="חיפוש לפי שם / טלפון / אימייל / קמפיין…"
               oninput="handleSearch(this.value)"
             />
+            <button
+              id="clearSearchBtn"
+              class="btn secondary sm"
+              type="button"
+              style="display: none; background: var(--amber-soft); border-color: var(--amber-border); color: var(--amber-ink); white-space: nowrap;"
+              onclick="clearSearchQuery()"
+              title="נקה סינון חיפוש פעיל"
+            >✕ נקה סינון</button>
           </div>
 
           <div class="view-toggle" role="tablist">
@@ -1064,6 +1072,6 @@
   <!-- Toast Container -->
   <div id="toastContainer" class="toast-container"></div>
 
-  <script src="app.js?v=20261214b"></script>
+  <script src="app.js?v=20261215a"></script>
 </body>
 </html>

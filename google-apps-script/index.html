@@ -2936,7 +2936,7 @@ button, a, [role="button"], .nav-item, .view-tab, .tasks-tab, .act-check, .kanba
       <main id="pageCrm" class="app-content">
         <!-- Toolbar -->
         <div class="crm-toolbar">
-          <div class="crm-search">
+          <div class="crm-search" style="display: flex; align-items: center; gap: 6px;">
             <input
               id="searchInput"
               class="input-control"
@@ -2944,6 +2944,14 @@ button, a, [role="button"], .nav-item, .view-tab, .tasks-tab, .act-check, .kanba
               placeholder="חיפוש לפי שם / טלפון / אימייל / קמפיין…"
               oninput="handleSearch(this.value)"
             />
+            <button
+              id="clearSearchBtn"
+              class="btn secondary sm"
+              type="button"
+              style="display: none; background: var(--amber-soft); border-color: var(--amber-border); color: var(--amber-ink); white-space: nowrap;"
+              onclick="clearSearchQuery()"
+              title="נקה סינון חיפוש פעיל"
+            >✕ נקה סינון</button>
           </div>
 
           <div class="view-toggle" role="tablist">
@@ -4142,6 +4150,8 @@ function loadState() {
         if (!Array.isArray(parsed.tasks)) parsed.tasks = getDefaultState().tasks;
         if (!parsed.activePage) parsed.activePage = "crm";
         if (!parsed.tasksTab) parsed.tasksTab = "today";
+        // Always start fresh with no hidden search filter on page reload
+        parsed.searchQuery = "";
         return parsed;
       }
     }
@@ -4153,7 +4163,9 @@ function loadState() {
 
 function saveState() {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    // Never persist transient searchQuery into localStorage
+    const snapshot = { ...state, searchQuery: "" };
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(snapshot));
   } catch (e) {
     console.warn("Could not save state", e);
   }
@@ -5196,6 +5208,15 @@ function renderListView() {
 
 function renderAll() {
   document.getElementById("showTerminalColsToggle").checked = state.showAllColumns;
+  const searchEl = document.getElementById("searchInput");
+  if (searchEl && document.activeElement !== searchEl && searchEl.value !== (state.searchQuery || "")) {
+    searchEl.value = state.searchQuery || "";
+  }
+  const clearSearchBtn = document.getElementById("clearSearchBtn");
+  if (clearSearchBtn) {
+    const hasQ = Boolean((state.searchQuery || "").trim());
+    clearSearchBtn.style.display = hasQ ? "inline-flex" : "none";
+  }
   renderActiveRulesStrip();
   renderKanban();
   renderListView();
@@ -5226,6 +5247,13 @@ function toggleShowAllColumns(checked) {
 
 function handleSearch(val) {
   state.searchQuery = val;
+  renderAll();
+}
+
+function clearSearchQuery() {
+  state.searchQuery = "";
+  const searchEl = document.getElementById("searchInput");
+  if (searchEl) searchEl.value = "";
   renderAll();
 }
 
