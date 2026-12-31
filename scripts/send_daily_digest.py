@@ -100,8 +100,6 @@ def build_email_html(data: dict, crm_url: str) -> tuple[str, str, list[str]]:
         for u in users
         if u.get("email") and u.get("receiveDailyEmail") is not False and str(u.get("receiveDailyEmail")).lower() != "false"
     ]
-    if not recipients:
-        recipients = ["dgescheidt3@gmail.com", "lightsofyoga@gmail.com"]
 
     subject = f"📋 בית היוגה · המשימות הפתוחות שלך להיום ({today_display}) — {len(open_today)} להיום, {len(overdue)} באיחור"
 
@@ -231,6 +229,10 @@ def main():
         return
 
     subject, html_body, recipients = build_email_html(data, webapp_url)
+
+    if not recipients:
+        print("No recipients opted in for daily digest email (receiveDailyEmail is disabled for all users). Skipping send.")
+        return
 
     msg = MIMEMultipart("alternative")
     msg["Subject"] = subject

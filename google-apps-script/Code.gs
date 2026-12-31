@@ -892,12 +892,20 @@ function sendDailyOpenTasksEmail() {
     .sort((a, b) => `${a.dueDate}T${a.dueTime}`.localeCompare(`${b.dueDate}T${b.dueTime}`));
 
   const recipients = users
-    .filter((u) => u.receiveDailyEmail !== false && String(u.receiveDailyEmail) !== "false" && u.email)
+    .filter((u) => u.receiveDailyEmail !== false && String(u.receiveDailyEmail).toLowerCase() !== "false" && u.email)
     .map((u) => u.email.trim())
     .filter(Boolean);
 
   if (recipients.length === 0) {
-    recipients.push(PRIMARY_OWNER_EMAIL, SECONDARY_OWNER_EMAIL);
+    Logger.log("🔕 אין נמענים שמסומנים לקבלת מייל יומי ב-AllowedUsers — מדלג על שליחת המייל (הגיבוי היומי והאוטומציות בוצעו).");
+    return {
+      ok: true,
+      skipped: true,
+      reason: "אין משתמשים שמסומנים לקבלת מייל יומי",
+      recipients: [],
+      todayCount: openTodayTasks.length,
+      overdueCount: overdueTasks.length,
+    };
   }
 
   const subject = `📋 בית היוגה · המשימות הפתוחות שלך להיום (${todayDisplay}) — ${openTodayTasks.length} להיום, ${overdueTasks.length} באיחור`;
